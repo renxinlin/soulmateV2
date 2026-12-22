@@ -1,0 +1,71 @@
+# TODO 与实施检查清单
+
+状态图例：`[ ]` 未开始，`[~]` 进行中，`[x]` 已完成并验证，`[!]` 阻塞/待真实硬件。
+
+## M0 环境探测与可行性
+
+- [x] M0-1 编写并运行 `scripts/probe_env.py`，结果保存到 `artifacts/env_probe.json`
+- [x] M0-2 编写需求与设计基线 `docs/01-requirements-and-design.md`
+- [x] M0-3 完成逐需求可行性评估 `docs/02-feasibility-validation.md`（Conditional GO）
+- [x] M0-4 明确真实模型测试为 GPU 发布门禁，不在本环境伪造结果
+
+## M1 项目骨架与基础层
+
+- [x] M1-1 `pyproject.toml`、包结构、README
+- [x] M1-2 `config.py`：`EngineConfig` 与全部校验
+- [x] M1-3 `types.py`：结果/事件数据类与 JSON 序列化
+- [x] M1-4 `audio.py`：有界 `AudioRingBuffer`、RMS 辅助
+- [x] M1-5 配置与环形缓冲单元测试
+
+## M2 后端层
+
+- [x] M2-1 `LoopbackAec` + 回声风险/ERLE
+- [x] M2-2 `EnergyVadBackend`
+- [x] M2-3 `FsmnVadBackend`（FunASR 200 ms 流式事件解析，懒加载）
+- [x] M2-4 `SpectralVoiceprintBackend`、合成音色工具
+- [x] M2-5 `ScriptedDiarizationBackend`、`SpectralTseBackend`、`SpectralBssBackend`、`ScriptedAsrBackend`
+- [x] M2-6 `SenseVoiceAsrBackend`（懒加载 + fake 模型合约测试）
+- [x] M2-7 `NemotronDiarizationBackend`（Transformers 流式缓存，懒加载）
+- [x] M2-8 `WesepOnlineBsrnnBackend`、`MossFormer2BssBackend` Runner 适配器与校验
+- [x] M2-9 `OnnxVoiceprintBackend` 通用外部声纹适配器
+- [x] M2-10 后端单元/合约测试
+
+## M3 核心状态管理
+
+- [x] M3-1 `VoiceprintRegistry`：enroll、identify、JSON 持久化 0600、删除
+- [x] M3-2 `TrackManager`：槽位→Track、embedding 累积、身份迟滞
+- [x] M3-3 `FloorManager`：唤醒词、语气词、连续对话、换人
+- [x] M3-4 `ResultArbiter`：canonical 存储、BSS 修订、去重
+- [x] M3-5 `Metrics`：线程安全计数与 RTF
+- [x] M3-6 核心单元测试
+
+## M4 引擎与异步 BSS
+
+- [x] M4-1 `VoiceInputEngine.process_chunk`：AEC→VAD→端点状态机→diar→声纹 evidence
+- [x] M4-2 重叠统计、主导槽位、cue 解析、RAW/TSE/BSS 路由
+- [x] M4-3 有界异步 BSS 队列、工作线程、修订回收、异常与背压
+- [x] M4-4 打断（barge-in）与半双工降级
+- [x] M4-5 长语音切分与 `close()` 收尾
+- [x] M4-6 引擎集成测试（单人、已知重叠 TSE、未知重叠 BSS、TSE 失败、回声、打断、半双工、长切分、去重）
+
+## M5 验证与缺陷修复
+
+- [x] M5-1 首次运行全量 pytest，记录失败清单（4 failed / 91 passed，见 `docs/05` P2）
+- [x] M5-2 修复缺陷并复测（95 passed，连续两次一致）
+- [x] M5-3 覆盖率/需求追踪检查（FR-01～FR-16、NFR-01～NFR-07；覆盖率 95%，见 `docs/04`）
+- [x] M5-4 重复运行确认确定性
+
+## M6 Demo、Benchmark 与交付
+
+- [x] M6-1 `scripts/simulate_demo.py`，生成 `artifacts/demo_events.jsonl`（8 场景 / 23 事件）
+- [x] M6-2 `scripts/benchmark_stream.py`，生成 `artifacts/benchmark.json`（main RTF ≤ 0.0165）
+- [x] M6-3 真实模型集成与部署说明 `docs/06-model-integration-and-deployment.md`
+- [x] M6-4 验证报告 `docs/04-verification-report.md`（含需求追踪矩阵）
+- [x] M6-5 过程留档 `docs/05-process-log.md`
+- [x] M6-6 README、最终代码审查、打包交付
+- [!] M6-7 真实模型 GPU/真机发布门禁（真实权重、精度/时延/显存、真机 AEC、声纹阈值、8 小时稳定性；见 `docs/06` 第 8 节）——**待目标硬件，未完成**
+
+## 当前结论
+
+- 本环境（无 GPU 仿真/合约）：M0～M6 全部完成并验证，`pytest` 95 passed，覆盖率 95%，demo/benchmark 通过。
+- 真实模型部署：**未通过发布门禁**，按 `docs/06` 第 11 节清单在 GPU/真机环境逐项验收后方可发布。

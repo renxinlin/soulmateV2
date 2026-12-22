@@ -1,0 +1,23 @@
+{
+  "python": "3.12.16",
+  "platform": "Linux-5.10.134-18.0.13.lifsea8.x86_64-x86_64-with-glibc2.35",
+  "cpu_count": 4,
+  "memory_gb": 8.32,
+  "gpu": {
+    "available": false,
+    "reason": "nvidia-smi not found"
+  },
+  "packages": {
+    "numpy": true,
+    "scipy": true,
+    "onnxruntime": true,
+    "torch": false,
+    "torchaudio": false,
+    "funasr": false,
+    "transformers": false,
+    "nemo": false,
+    "wesep": false,
+    "wespeaker": false,
+    "pytest": true
+  }
+}

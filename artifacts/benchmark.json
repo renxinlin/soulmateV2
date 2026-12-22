@@ -1,0 +1,162 @@
+{
+  "metadata": {
+    "timestamp_utc": "2026-12-21T12:42:40.636396+00:00",
+    "python": "3.12.16",
+    "platform": "Linux-5.10.134-18.0.13.lifsea8.x86_64-x86_64-with-glibc2.35",
+    "cpu_count": 4,
+    "sample_rate": 16000,
+    "chunk_ms": 20,
+    "repeats": 3,
+    "backends": "simulation (LoopbackAec, EnergyVad, ScriptedDiarization, SpectralVoiceprint/TSE/BSS, ScriptedAsr)",
+    "disclaimer": "仿真后端在无 GPU 环境的编排吞吐测试，不代表真实模型推理时延/精度"
+  },
+  "cases": {
+    "single_speaker_10s": {
+      "audio_seconds": 10.0,
+      "chunks": 500,
+      "main_seconds_mean": 0.13323957433522082,
+      "main_rtf_mean": 0.013323957433522082,
+      "main_rtf_min": 0.012775834900457994,
+      "main_rtf_max": 0.014038888900040547,
+      "total_rtf_mean": 0.013339034366860384,
+      "wait_async_seconds_mean": 0.00015076933338301993,
+      "chunk_ms_p50_mean": 0.1664981665877955,
+      "chunk_ms_p95_mean": 0.5641764667567862,
+      "chunk_ms_max": 13.449014999878273,
+      "event_counts": {
+        "speech.started": 3,
+        "turn.final": 3
+      },
+      "metrics": {
+        "utterances_finalized": 3,
+        "utterances_discarded": 0,
+        "overlap_utterances": 0,
+        "raw_routes": 3,
+        "tse_routes": 0,
+        "bss_deferred_jobs": 0,
+        "bss_revisions_emitted": 0,
+        "barge_in_candidates": 0,
+        "echo_suppressed_frames": 0
+      }
+    },
+    "overlap_tse_5s": {
+      "audio_seconds": 5.0,
+      "chunks": 250,
+      "main_seconds_mean": 0.08225099867013341,
+      "main_rtf_mean": 0.016450199734026682,
+      "main_rtf_min": 0.01631672540179352,
+      "main_rtf_max": 0.01665819220006597,
+      "total_rtf_mean": 0.016513526600707942,
+      "wait_async_seconds_mean": 0.00031663433340630337,
+      "chunk_ms_p50_mean": 0.14450066676848414,
+      "chunk_ms_p95_mean": 0.5882915166315188,
+      "chunk_ms_max": 20.060090999777458,
+      "event_counts": {
+        "speech.started": 2,
+        "turn.final": 2
+      },
+      "metrics": {
+        "utterances_finalized": 2,
+        "utterances_discarded": 0,
+        "overlap_utterances": 2,
+        "raw_routes": 0,
+        "tse_routes": 2,
+        "bss_deferred_jobs": 0,
+        "bss_revisions_emitted": 0,
+        "barge_in_candidates": 0,
+        "echo_suppressed_frames": 0
+      }
+    },
+    "unknown_overlap_bss_async_2p5s": {
+      "audio_seconds": 2.5,
+      "chunks": 125,
+      "main_seconds_mean": 0.028720916333592566,
+      "main_rtf_mean": 0.011488366533437025,
+      "main_rtf_min": 0.011087839600804728,
+      "main_rtf_max": 0.011695619600504869,
+      "total_rtf_mean": 0.10495863453349252,
+      "wait_async_seconds_mean": 0.23367567000013878,
+      "chunk_ms_p50_mean": 0.13277466662960555,
+      "chunk_ms_p95_mean": 0.578153733295039,
+      "chunk_ms_max": 9.225182000136556,
+      "event_counts": {
+        "speech.started": 1,
+        "turn.final": 1,
+        "turn.revision": 1
+      },
+      "metrics": {
+        "utterances_finalized": 1,
+        "utterances_discarded": 0,
+        "overlap_utterances": 1,
+        "raw_routes": 1,
+        "tse_routes": 0,
+        "bss_deferred_jobs": 1,
+        "bss_revisions_emitted": 1,
+        "barge_in_candidates": 0,
+        "echo_suppressed_frames": 0
+      }
+    },
+    "tts_echo_only_10s": {
+      "audio_seconds": 10.0,
+      "chunks": 500,
+      "main_seconds_mean": 0.11088213666698721,
+      "main_rtf_mean": 0.011088213666698718,
+      "main_rtf_min": 0.01037695889981478,
+      "main_rtf_max": 0.012407862400277737,
+      "total_rtf_mean": 0.01110204553336492,
+      "wait_async_seconds_mean": 0.00013831866666199252,
+      "chunk_ms_p50_mean": 0.20049949997276903,
+      "chunk_ms_p95_mean": 0.483140433243534,
+      "chunk_ms_max": 0.7835300002625445,
+      "event_counts": {},
+      "metrics": {
+        "utterances_finalized": 0,
+        "utterances_discarded": 0,
+        "overlap_utterances": 0,
+        "raw_routes": 0,
+        "tse_routes": 0,
+        "bss_deferred_jobs": 0,
+        "bss_revisions_emitted": 0,
+        "barge_in_candidates": 0,
+        "echo_suppressed_frames": 0
+      }
+    },
+    "near_end_barge_in_3s": {
+      "audio_seconds": 3.0,
+      "chunks": 150,
+      "main_seconds_mean": 0.04873036899971339,
+      "main_rtf_mean": 0.0162434563332378,
+      "main_rtf_min": 0.015377696332507185,
+      "main_rtf_max": 0.016884291332947516,
+      "total_rtf_mean": 0.016322027777581145,
+      "wait_async_seconds_mean": 0.00023571433303004596,
+      "chunk_ms_p50_mean": 0.20318633331347277,
+      "chunk_ms_p95_mean": 0.6099930998819519,
+      "chunk_ms_max": 15.19918099984352,
+      "event_counts": {
+        "speech.started": 1,
+        "barge_in.candidate": 1,
+        "turn.final": 1
+      },
+      "metrics": {
+        "utterances_finalized": 1,
+        "utterances_discarded": 0,
+        "overlap_utterances": 0,
+        "raw_routes": 1,
+        "tse_routes": 0,
+        "bss_deferred_jobs": 0,
+        "bss_revisions_emitted": 0,
+        "barge_in_candidates": 1,
+        "echo_suppressed_frames": 0
+      }
+    }
+  },
+  "summary": {
+    "max_main_rtf_mean": 0.016450199734026682,
+    "max_total_rtf_mean": 0.10495863453349252,
+    "target_rtf_lt_1": true,
+    "target_rtf_preferred_lt_0_5": true,
+    "bss_nonblocking_verified": true,
+    "all_event_contracts_passed": true
+  }
+}

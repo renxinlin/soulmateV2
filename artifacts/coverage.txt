@@ -1,0 +1,26 @@
+Name                                       Stmts   Miss  Cover   Missing
+------------------------------------------------------------------------
+src/rvi/__init__.py                            8      0   100%
+src/rvi/audio.py                             102      8    92%   38, 62, 85-87, 95, 117, 120
+src/rvi/backends/__init__.py                  11      0   100%
+src/rvi/backends/aec.py                       58      3    95%   89-90, 105
+src/rvi/backends/base.py                      20      0   100%
+src/rvi/backends/funasr_vad.py               160     14    91%   101, 105-106, 108, 114, 150-151, 177, 191-194, 222-223
+src/rvi/backends/mossformer2_bss.py           40      0   100%
+src/rvi/backends/nemotron_diarization.py     176     25    86%   36-42, 49, 105, 142, 144, 174-177, 179-180, 185, 188, 193, 197, 265, 268, 278, 280
+src/rvi/backends/sensevoice.py                91      2    98%   114-115
+src/rvi/backends/sim.py                      344      8    98%   112-115, 176, 241-242, 471
+src/rvi/backends/vad.py                       40      0   100%
+src/rvi/backends/voiceprint_onnx.py           51      3    94%   40-54
+src/rvi/backends/wesep_tse.py                 33      0   100%
+src/rvi/config.py                            134      0   100%
+src/rvi/core/__init__.py                       6      0   100%
+src/rvi/core/arbiter.py                       65      0   100%
+src/rvi/core/engine.py                       591     57    90%   158, 233, 235, 237-240, 287, 322, 353-361, 470, 472, 474, 476, 478, 481, 509-510, 517-518, 548, 559, 605, 614-623, 643-644, 646-655, 676, 682, 684, 792, 865, 867, 879-880, 889, 924, 929-930, 944-945, 958-959, 963
+src/rvi/core/floor.py                         70      0   100%
+src/rvi/core/metrics.py                       37      0   100%
+src/rvi/core/registry.py                     190     10    95%   29, 60, 124, 233-238, 270, 283
+src/rvi/core/tracks.py                        99      0   100%
+src/rvi/types.py                             144      2    99%   85, 89
+------------------------------------------------------------------------
+TOTAL                                       2470    132    95%
