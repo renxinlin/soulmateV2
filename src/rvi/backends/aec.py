@@ -98,9 +98,14 @@ class LoopbackAec:
 
         residual = mic64 - gain * ref64
         residual_energy = float(np.dot(residual, residual))
-        if mic_energy > 1e-18 and residual_energy > 1e-18:
-            erle_db = 10.0 * float(np.log10(max(mic_energy / residual_energy, 1.0)))
-            erle_db = float(min(erle_db, self.erle_cap_db))
+        if mic_energy > 1e-18:
+            if residual_energy <= 1e-18:
+                erle_db = float(self.erle_cap_db)
+            else:
+                erle_db = 10.0 * float(
+                    np.log10(max(mic_energy / residual_energy, 1.0))
+                )
+                erle_db = float(min(erle_db, self.erle_cap_db))
         else:
             erle_db = 0.0
 

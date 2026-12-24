@@ -1,8 +1,10 @@
 # 验证报告（Verification Report）
 
-- 日期：2026-12-21
+- 日期：2026-12-21（2026-12-24 增补本地模型 CPU smoke 验证）
 - 验证对象：`robot_voice_input` v0.1.0（`src/rvi`、`scripts/`、`tests/`、`docs/`）
-- 环境：Linux x86_64，Python 3.12.16，4 vCPU，8.32 GB RAM，**无 GPU**；已安装 numpy / scipy / onnxruntime / pytest 9.2.0 / coverage 7.18.0；**未安装** torch、torchaudio、funasr、transformers、nemo、wesep、wespeaker；未下载任何真实模型权重（见 `artifacts/env_probe.json`）。
+
+> 2026-12-24 增补：全部模型权重已下载到项目 `models/`（2.15 GB / 31 文件），模型后端默认离线加载本地权重，并在当前 4 核 CPU 环境完成真实权重 smoke 验证（8/8 通过，`artifacts/local_models_verification.json`，详见 `docs/07-local-models-and-verification.md`）；`pytest` 现为 97 passed, 4 skipped。本文件第 1～8 节保留 2026-12-21 仿真/合约验证记录；其中“未安装 torch/funasr/transformers、未下载任何真实模型权重”的描述已被 2026-12-24 环境更新取代，但 **真实模型 GPU/真机精度、时延、显存、真机 AEC 与发布门禁仍为 pending**，CPU smoke 不构成发布批准。
+- 环境（2026-12-21 时点，2026-12-24 已增补真实依赖与本地权重，见顶部增补）：Linux x86_64，Python 3.12.16，4 vCPU，8.32 GB RAM，**无 GPU**；已安装 numpy / scipy / onnxruntime / pytest 9.2.0 / coverage 7.18.0；**未安装** torch、torchaudio、funasr、transformers、nemo、wesep、wespeaker；未下载任何真实模型权重（见 `artifacts/env_probe.json`）。
 - 验证结论：
   1. **本环境可验证范围：通过。** 编排状态机、路由、降级、打断、半双工、异步 BSS 修订、真实适配器合约（fake model/processor/session）、持久化与事件契约全部通过自动化测试（95 passed）、仿真 demo（8 场景 / 23 事件）与 benchmark（仿真 main RTF ≤ 0.0165）。
   2. **真实模型效果与真机性能：未验证（发布阻断）。** 所有真实模型精度、时延、显存、AEC 效果与端到端真机指标均为 `docs/06-model-integration-and-deployment.md` 中的 GPU/真机发布门禁（pending），本报告不以仿真结果替代，也不构成发布批准。
@@ -141,6 +143,7 @@
 | D-04 | 首次 pytest | FSMN VAD 测试断言调用次数错误（1 次/2 次） | 40 帧=2 chunk；flush 在整除时额外 1 次 final 调用 | 修正测试期望并补充 cache/`is_final` 断言（实现正确） | 6 用例通过 |
 | D-05 | 首次 pytest | SenseVoice 重复语言/情感标签进入 `events` | 解析分支仅首个标签匹配，后续落入通用事件分支 | 重复语言/情感标签统一忽略 | 解析测试通过 |
 | D-06 | 首次 pytest | ScriptedAsr 声纹匹配条目被泛化条目压过 | 仅按时间重叠排序 | 优先级改为“声纹匹配 > 泛化”，再按重叠降序；修正测试切片 | 契约与集成通过 |
+| D-07 | 本地模型验证 | `LoopbackAec` 完美抵消时 `erle_db=0.0` | 残差能量≈0 分支直接返回 0 | 残差≈0 且输入有效时返回 ERLE 上限（40 dB） | 单测与本地验证 AEC 通过 |
 
 完整首轮失败清单与处理见 `docs/05-process-log.md` P1/P2。
 
@@ -168,9 +171,11 @@
 - 验证报告：`docs/04-verification-report.md`（本文件）
 - 过程留档：`docs/05-process-log.md`
 - 真实模型集成与部署：`docs/06-model-integration-and-deployment.md`
+- 本地模型下载与 CPU 真实推理验证：`docs/07-local-models-and-verification.md`
 - 环境探测：`artifacts/env_probe.json`
 - 覆盖率：`artifacts/coverage.txt`
 - Demo 事件与汇总：`artifacts/demo_events.jsonl`、`artifacts/demo_summary.json`
 - 基准：`artifacts/benchmark.json`
-- 脚本：`scripts/probe_env.py`、`scripts/simulate_demo.py`、`scripts/benchmark_stream.py`
+- 本地模型验证：`artifacts/local_models_verification.json`
+- 脚本：`scripts/probe_env.py`、`scripts/simulate_demo.py`、`scripts/benchmark_stream.py`、`scripts/download_models.py`、`scripts/verify_local_models.py`
 - 源码与测试：`src/rvi/`、`tests/`

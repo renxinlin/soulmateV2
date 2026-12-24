@@ -334,7 +334,7 @@ def test_mossformer2_adapter_contract() -> None:
     assert len(out) == 1 and out[0].confidence == 0.7
 
     with pytest.raises(BackendUnavailableError):
-        MossFormer2BssBackend().separate(audio)
+        MossFormer2BssBackend(model_dir="/nonexistent/mossformer2").separate(audio)
     with pytest.raises(ValueError):
         backend.separate(np.zeros(0, dtype=np.float32))
     with pytest.raises(ValueError):
@@ -402,7 +402,9 @@ def test_onnx_voiceprint_adapter_contract() -> None:
     with pytest.raises(BackendUnavailableError):
         OnnxVoiceprintBackend(session=session).extract(audio)
     with pytest.raises(BackendUnavailableError):
-        OnnxVoiceprintBackend(feature_fn=feature_fn).extract(audio)
+        OnnxVoiceprintBackend(
+            model_path="/nonexistent/campplus.onnx", feature_fn=feature_fn
+        ).extract(audio)
     with pytest.raises(ValueError):
         backend.extract(np.zeros(0, dtype=np.float32))
     with pytest.raises(ValueError):

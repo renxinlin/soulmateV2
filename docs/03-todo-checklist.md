@@ -63,9 +63,20 @@
 - [x] M6-4 验证报告 `docs/04-verification-report.md`（含需求追踪矩阵）
 - [x] M6-5 过程留档 `docs/05-process-log.md`
 - [x] M6-6 README、最终代码审查、打包交付
-- [!] M6-7 真实模型 GPU/真机发布门禁（真实权重、精度/时延/显存、真机 AEC、声纹阈值、8 小时稳定性；见 `docs/06` 第 8 节）——**待目标硬件，未完成**
+- [!] M6-7 真实模型 GPU/真机发布门禁（GPU 精度/时延/显存、真机 AEC、声纹阈值、8 小时稳定性；见 `docs/06` 第 8 节）——**待目标硬件，未完成**
+
+## M7 本地模型下载与真实权重 CPU 验证（2026-12-24）
+
+- [x] M7-1 下载全部模型到项目 `models/`（VAD/ASR/Diar/声纹/TSE/BSS + samples，31 文件 / 2.15 GB）
+- [x] M7-2 `rvi.models` 统一路径解析；全部模型后端默认离线加载本地权重，缺失 fail-closed 提示下载脚本
+- [x] M7-3 本地 runner：CAM++ fbank 特征、WeSep ONNX 参考库、MossFormer2 local runner（vendored ClearerVoice 网络）
+- [x] M7-4 `scripts/download_models.py`（幂等下载/校验 + `models/MANIFEST.json`）与 `scripts/verify_local_models.py`（子进程隔离 + 离线 env + JSON 产物）
+- [x] M7-5 CPU 真实权重 smoke 验证 8/8 通过：VAD、ASR、声纹、AEC、TSE、Diarization、BSS、全本地引擎闭环（`artifacts/local_models_verification.json`）
+- [x] M7-6 自动化测试更新与回归：`pytest` 97 passed, 4 skipped；demo 8 场景通过；修复 AEC 完美抵消 ERLE 边界缺陷
+- [x] M7-7 文档留档 `docs/07-local-models-and-verification.md`，同步 `README`、`docs/06`、`docs/03`、`docs/05`
+- [!] M7-8 本地模型 GPU/真机发布门禁与声纹阈值校准——仍按 M6-7 / `docs/06` 第 8 节 pending
 
 ## 当前结论
 
-- 本环境（无 GPU 仿真/合约）：M0～M6 全部完成并验证，`pytest` 95 passed，覆盖率 95%，demo/benchmark 通过。
-- 真实模型部署：**未通过发布门禁**，按 `docs/06` 第 11 节清单在 GPU/真机环境逐项验收后方可发布。
+- 仿真/合约与本地真实权重 CPU smoke：M0～M7 已完成，`pytest` 97 passed, 4 skipped；本地模型 8/8 smoke 通过；demo/benchmark 通过。
+- 真实模型部署：**未通过 GPU/真机发布门禁**，按 `docs/06` 第 11 节清单在 GPU/真机环境逐项验收后方可发布；CPU smoke 不能替代。

@@ -8,6 +8,7 @@ import numpy as np
 
 from ..types import BssSource
 from .base import BackendUnavailableError
+from .mossformer2_runner import MossFormer2LocalRunner
 
 
 class MossFormer2BssBackend:
@@ -15,9 +16,18 @@ class MossFormer2BssBackend:
         self,
         runner: Optional[Callable[[np.ndarray], Sequence[Any]]] = None,
         sample_rate: int = 16000,
+        model_dir: Optional[str] = None,
     ) -> None:
         self._runner = runner
+        self._model_dir = model_dir
         self.sample_rate = sample_rate
+        if runner is None:
+            try:
+                self._runner = MossFormer2LocalRunner(model_dir=model_dir)
+            except BackendUnavailableError:
+                # Keep the backend constructible so the engine can fall back;
+                # separate() reports the detailed unavailable error.
+                self._runner = None
 
     def separate(
         self,
@@ -35,10 +45,13 @@ class MossFormer2BssBackend:
         if max_sources < 1:
             raise ValueError("max_sources must be positive")
         if self._runner is None:
+            location = self._model_dir or "<project>/models/bss/mossformer2-ss-16k"
             raise BackendUnavailableError(
-                "MossFormer2 BSS runner is not configured. Pass a callable "
-                "`runner(audio) -> list[np.ndarray | BssSource]`; the public "
-                "MossFormer2 weights are non-causal and run asynchronously."
+                "MossFormer2 BSS local model is not available at "
+                f"{location}. Run `python3 scripts/download_models.py` to "
+                "populate <project>/models (or set RVI_MODELS_DIR), or pass a "
+                "callable `runner(audio) -> list[np.ndarray | BssSource]`; the "
+                "public MossFormer2 weights are non-causal and run asynchronously."
             )
         raw_sources = self._runner(arr.copy())
         if raw_sources is None:

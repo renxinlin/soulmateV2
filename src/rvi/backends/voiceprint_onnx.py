@@ -11,7 +11,9 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 
+from ..models import require_model_file
 from .base import BackendUnavailableError
+from .voiceprint_features import campplus_fbank_features
 
 
 class OnnxVoiceprintBackend:
@@ -23,6 +25,20 @@ class OnnxVoiceprintBackend:
         input_name: Optional[str] = None,
         sample_rate: int = 16000,
     ) -> None:
+        using_default_local = model_path is None and session is None
+        if using_default_local:
+            try:
+                model_path = str(
+                    require_model_file(
+                        "voiceprint",
+                        "speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+                    )
+                )
+                if feature_fn is None:
+                    feature_fn = campplus_fbank_features
+            except FileNotFoundError:
+                # Keep model_path None so extract() reports BackendUnavailableError.
+                model_path = None
         self._model_path = model_path
         self._session = session
         self._feature_fn = feature_fn
@@ -35,7 +51,8 @@ class OnnxVoiceprintBackend:
         if self._model_path is None:
             raise BackendUnavailableError(
                 "OnnxVoiceprintBackend requires `model_path` or an injected "
-                "onnxruntime session."
+                "onnxruntime session; the project-local CAM++ ONNX model is "
+                "missing (run `python3 scripts/download_models.py`)."
             )
         try:
             import onnxruntime as ort  # type: ignore

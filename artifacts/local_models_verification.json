@@ -1,0 +1,223 @@
+{
+  "generated_at": "2026-12-24T01:56:55.838037+00:00",
+  "verification_scope": "项目本地模型真实权重 CPU 推理 smoke 验证；不代表 GPU/真机时延、准确率或发布门禁验收",
+  "environment": {
+    "python": "3.12.16",
+    "platform": "Linux-5.10.134-18.0.15.lifsea8.x86_64-x86_64-with-glibc2.35",
+    "processor": "x86_64",
+    "cpu_count": 4,
+    "versions": {
+      "torch": "2.16.0+cpu",
+      "torchaudio": "2.11.1+cpu",
+      "transformers": "5.27.1",
+      "funasr": "1.4.30",
+      "modelscope": "1.40.3",
+      "onnxruntime": "1.31.1",
+      "kaldi-native-fbank": "1.24.0",
+      "numpy": "2.5.4",
+      "soundfile": "0.14.0"
+    }
+  },
+  "offline_env": {
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "HF_DATASETS_OFFLINE": "1",
+    "HUGGINGFACE_HUB_OFFLINE": "1",
+    "TOKENIZERS_PARALLELISM": "false"
+  },
+  "checks_run": [
+    "vad",
+    "asr",
+    "voiceprint",
+    "aec",
+    "tse",
+    "diarization",
+    "bss",
+    "engine"
+  ],
+  "results": {
+    "vad": {
+      "name": "vad",
+      "status": "passed",
+      "elapsed_s": 7.6,
+      "peak_rss_mb": 581.7,
+      "metrics": {
+        "audio_seconds": 3.71,
+        "frames": 371,
+        "speech_frames": 349,
+        "speech_ms": 3490,
+        "speech_ratio": 0.941
+      },
+      "summary": "FSMN-VAD 本地流式推理 3.71s 音频，检出语音 3490ms（占比 94%）"
+    },
+    "asr": {
+      "name": "asr",
+      "status": "passed",
+      "elapsed_s": 11.0,
+      "peak_rss_mb": 2356.2,
+      "metrics": {
+        "utterances": {
+          "speaker1": {
+            "text": "也不容易，也是呃五出六进，也经历了很多。",
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [
+              "speech"
+            ]
+          },
+          "speaker2": {
+            "text": "🎼其实我觉得人是一个多重的社会属性的动物。",
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [
+              "bgm"
+            ]
+          }
+        }
+      },
+      "summary": "SenseVoiceSmall 离线转写：speaker1=也不容易，也是呃五出六进，也经历了很多。；speaker2=🎼其实我觉得人是一个多重的社会属性的动物。"
+    },
+    "voiceprint": {
+      "name": "voiceprint",
+      "status": "passed",
+      "elapsed_s": 0.74,
+      "peak_rss_mb": 132.5,
+      "metrics": {
+        "embedding_dim": 192,
+        "same_speaker_cosine": 0.6667,
+        "different_speaker_cosine": 0.067,
+        "self_repeat_max_abs_diff": 0.0,
+        "registry_min_score_used": 0.5,
+        "registry_identify": {
+          "speaker_id": "spk1",
+          "score": 0.6667,
+          "margin": 0.6667
+        },
+        "engine_default_min_score": 0.7,
+        "threshold_note": "同人分数低于引擎默认 identity_min_score=0.70，上线前需用真机麦克风数据校准阈值"
+      },
+      "summary": "CAM++ ONNX 192 维声纹：同人 cosine=0.667，异人 cosine=0.067；注意同人分数低于默认 0.70 阈值，需真机校准"
+    },
+    "aec": {
+      "name": "aec",
+      "status": "passed",
+      "elapsed_s": 0.13,
+      "peak_rss_mb": 44.4,
+      "metrics": {
+        "erle_db": 40.0,
+        "echo_active": true,
+        "echo_probability": 1.0,
+        "rms_in": 0.011768065793803552,
+        "rms_out": 0.0,
+        "tts_no_reference_echo_active": true,
+        "model_weights": false
+      },
+      "summary": "LoopbackAec 宿主 DSP（非权重模型）：残留回声抑制 ERLE=40.0dB，TTS 无参考时正确标记 echo_risk"
+    },
+    "tse": {
+      "name": "tse",
+      "status": "passed",
+      "elapsed_s": 5.2,
+      "peak_rss_mb": 564.9,
+      "metrics": {
+        "input_seconds": 3.72,
+        "raw_mixture_si_sdr_db": -4.02,
+        "tse_output_si_sdr_db": 11.45,
+        "si_sdr_improvement_db": 15.48,
+        "output_samples": 59444,
+        "unregistered_cue_rejected": true,
+        "inference_seconds": 4.51
+      },
+      "summary": "WeSep BSRNN+ECAPA ONNX 目标说话人提取：SI-SDR -4.02dB → 11.45dB（+15.48dB），未注册 cue 正确拒绝"
+    },
+    "diarization": {
+      "name": "diarization",
+      "status": "passed",
+      "elapsed_s": 7.53,
+      "peak_rss_mb": 815.9,
+      "metrics": {
+        "audio_seconds": 4.2,
+        "output_chunks": 18,
+        "frames": 420,
+        "first_half_slot": 0,
+        "first_half_prob": 0.9357,
+        "second_half_slot": 1,
+        "second_half_prob": 0.9207,
+        "slot_probs": [
+          0.9357,
+          0.0043,
+          0.0012,
+          0.0006,
+          0.0004,
+          0.0002,
+          0.0001,
+          0.0
+        ],
+        "second_slot_probs": [
+          0.0003,
+          0.9207,
+          0.0023,
+          0.0013,
+          0.0013,
+          0.0018,
+          0.0026,
+          0.0014
+        ]
+      },
+      "summary": "Nemotron-3 对话人分离流式推理 4.2s：前段 slot0=0.94，后段 slot1=0.92"
+    },
+    "bss": {
+      "name": "bss",
+      "status": "passed",
+      "elapsed_s": 32.82,
+      "peak_rss_mb": 1260.5,
+      "metrics": {
+        "input_seconds": 2.0,
+        "sources": 2,
+        "raw_mixture_si_sdr_db": -4.93,
+        "source1_si_sdr_db": 10.61,
+        "source2_si_sdr_db": 13.45,
+        "assignment": [
+          1,
+          2
+        ],
+        "inference_seconds": 32.67
+      },
+      "summary": "MossFormer2 本地 BSS：2s 混合 SI-SDR -4.93dB → 两路 10.61/13.45dB，耗时 32.7s"
+    },
+    "engine": {
+      "name": "engine",
+      "status": "passed",
+      "elapsed_s": 15.4,
+      "peak_rss_mb": 2888.9,
+      "metrics": {
+        "audio_seconds": 4.52,
+        "events": [
+          "speech.started",
+          "turn.final"
+        ],
+        "final": {
+          "text": "也不容易，也是呃五出六进，也经历了很多。",
+          "speaker_id": "spk1",
+          "speaker_slot": 0,
+          "identity_confidence": 0.7659,
+          "source": "raw",
+          "route_reason": "single_speaker",
+          "language": "zh",
+          "degraded": false
+        },
+        "metrics": {
+          "chunks_processed": 226,
+          "utterances_finalized": 1,
+          "voiceprint_evidences": 6,
+          "identities_resolved": 1,
+          "asr_errors": 0,
+          "tse_routes": 0,
+          "bss_deferred_jobs": 0
+        }
+      },
+      "summary": "全本地后端 VoiceInputEngine 单说话人闭环：AEC/VAD/Nemotron 分离/CAM++ 身份/ASR 全部走本地权重，speaker=spk1 conf=0.77，text=也不容易，也是呃五出六进，也经历了很多。"
+    }
+  },
+  "passed": true
+}

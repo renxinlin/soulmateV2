@@ -23,6 +23,12 @@ real = [
   "transformers",
   "accelerate",
   "onnxruntime",
+  "kaldi-native-fbank",
+  "soundfile",
+  "sentencepiece",
+  "einops",
+  "rotary-embedding-torch==0.8.3",
+  "torchinfo",
 ]
 
 [tool.setuptools.packages.find]

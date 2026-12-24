@@ -13,6 +13,7 @@ from typing import Any, Callable, List, Optional, Tuple
 
 import numpy as np
 
+from ..models import require_model_dir
 from ..types import AsrResult
 from .base import BackendUnavailableError
 
@@ -62,7 +63,7 @@ class SenseVoiceAsrBackend:
         self,
         model: Any = None,
         postprocess: Optional[Callable[[str], str]] = None,
-        model_name: str = "iic/SenseVoiceSmall",
+        model_name: Optional[str] = None,
         device: str = "cpu",
         language: str = "auto",
         use_itn: bool = True,
@@ -89,18 +90,26 @@ class SenseVoiceAsrBackend:
         except Exception as exc:  # pragma: no cover - environment dependent
             raise BackendUnavailableError(
                 "FunASR is not installed; install with `pip install funasr torch "
-                "torchaudio` and ensure `iic/SenseVoiceSmall` is available."
+                "torchaudio` and run `python3 scripts/download_models.py` to "
+                "populate <project>/models/asr/sensevoice-small."
             ) from exc
-        try:  # pragma: no cover - model download dependent
+        model_ref = self._model_name
+        if model_ref is None:
+            try:
+                model_ref = str(require_model_dir("asr"))
+            except FileNotFoundError as exc:
+                raise BackendUnavailableError(str(exc)) from exc
+            self._model_name = model_ref
+        try:  # pragma: no cover - model environment dependent
             self._model = AutoModel(
-                model=self._model_name,
+                model=model_ref,
                 device=self._device,
                 disable_update=True,
             )
             self._loaded = True
         except Exception as exc:  # pragma: no cover
             raise BackendUnavailableError(
-                f"failed to load SenseVoice model {self._model_name!r}: {exc}"
+                f"failed to load SenseVoice model {model_ref!r}: {exc}"
             ) from exc
 
     def _ensure_postprocess(self) -> Callable[[str], str]:

@@ -13,6 +13,7 @@ from typing import Any, Deque, List, Optional, Tuple
 
 import numpy as np
 
+from ..models import require_model_dir
 from ..types import VadFrame
 from .base import BackendUnavailableError
 
@@ -21,7 +22,7 @@ class FsmnVadBackend:
     def __init__(
         self,
         model: Any = None,
-        model_name: str = "fsmn-vad",
+        model_name: Optional[str] = None,
         device: str = "cpu",
         sample_rate: int = 16000,
         frame_ms: int = 10,
@@ -61,18 +62,26 @@ class FsmnVadBackend:
         except Exception as exc:  # pragma: no cover - depends on environment
             raise BackendUnavailableError(
                 "FunASR is not installed; install with `pip install funasr torch "
-                "torchaudio` and provide the `fsmn-vad` model."
+                "torchaudio` and run `python3 scripts/download_models.py` to "
+                "populate <project>/models/vad/fsmn-vad."
             ) from exc
-        try:  # pragma: no cover - depends on model download
+        model_ref = self._model_name
+        if model_ref is None:
+            try:
+                model_ref = str(require_model_dir("vad"))
+            except FileNotFoundError as exc:
+                raise BackendUnavailableError(str(exc)) from exc
+            self._model_name = model_ref
+        try:  # pragma: no cover - depends on model environment
             self._model = AutoModel(
-                model=self._model_name,
+                model=model_ref,
                 device=self._device,
                 disable_update=True,
             )
             self._loaded = True
         except Exception as exc:  # pragma: no cover
             raise BackendUnavailableError(
-                f"failed to load FunASR VAD model {self._model_name!r}: {exc}"
+                f"failed to load FunASR VAD model {model_ref!r}: {exc}"
             ) from exc
 
     # ---- event parsing ---------------------------------------------------

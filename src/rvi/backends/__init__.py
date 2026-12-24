@@ -13,6 +13,7 @@ from .base import (
 )
 from .funasr_vad import FsmnVadBackend
 from .mossformer2_bss import MossFormer2BssBackend
+from .mossformer2_runner import MossFormer2LocalRunner
 from .nemotron_diarization import NemotronDiarizationBackend
 from .sensevoice import SenseVoiceAsrBackend
 from .sim import (
@@ -29,8 +30,9 @@ from .sim import (
     synth_voice,
 )
 from .vad import EnergyVadBackend
+from .voiceprint_features import campplus_fbank_features
 from .voiceprint_onnx import OnnxVoiceprintBackend
-from .wesep_tse import WesepOnlineBsrnnBackend
+from .wesep_tse import WesepOnnxRunner, WesepOnlineBsrnnBackend
 
 __all__ = [
     "AecBackend",
@@ -43,6 +45,7 @@ __all__ = [
     "FsmnVadBackend",
     "LoopbackAec",
     "MossFormer2BssBackend",
+    "MossFormer2LocalRunner",
     "NemotronDiarizationBackend",
     "OnnxVoiceprintBackend",
     "ScriptedAsrBackend",
@@ -54,7 +57,9 @@ __all__ = [
     "TseBackend",
     "VadBackend",
     "VoiceprintBackend",
+    "WesepOnnxRunner",
     "WesepOnlineBsrnnBackend",
+    "campplus_fbank_features",
     "classify_voice",
     "mix_voices",
     "place_voice",

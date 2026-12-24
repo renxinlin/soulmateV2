@@ -4,15 +4,21 @@
 
 核心目标：在单麦 16 kHz 输入下，把 **AEC → VAD/端点 → 流式 Diarization/声纹 Track → 重叠路由（RAW / TSE / RAW_DEGRADED）→ ASR → Floor/仲裁** 组织成 20 ms 处理节拍的事件驱动引擎；未知重叠时由**异步 BSS**补做分离与转写，通过 `turn.revision` 修订 canonical 结果且不重复触发对话。
 
-> 重要声明：当前仓库在无 GPU、无 torch/funasr/transformers 的 4 核 CPU 环境完成开发与验证。**仿真后端与 fake 模型合约测试已验证编排正确性；真实模型精度/时延/显存与真机 AEC 尚未验证**，属于 `docs/06` 中的 GPU/真机发布门禁（pending），不能用仿真结果代替。
+> 重要声明：当前仓库在无 GPU 的 4 核 CPU 环境开发。全部模型权重已下载到项目 `models/`（2.15 GB，本地 `.gitignore`），所有模型后端默认离线加载项目本地权重，并已完成 **CPU 本地真实权重 smoke 验证**（8/8 通过，见 `docs/07` 与 `artifacts/local_models_verification.json`）。该验证只证明本地模型可加载、可推理、模块链路可用；**GPU/真机精度、P50/P95 时延、显存、真机 AEC 与 8 小时稳定性仍按 `docs/06` 第 8 节保持 pending**，不能用 CPU smoke 或仿真结果替代。
 
 ## 快速开始
 
 ```bash
 cd /data/robot_voice_input
 
-# 全量自动化测试（95 个用例，含参数化）
+# 全量自动化测试（97 passed + 4 skipped）
 python3 -m pytest
+
+# 模型权重校验（离线，不下载）
+python3 scripts/download_models.py --verify
+
+# 本地模型真实权重 CPU smoke 验证（VAD/ASR/声纹/AEC/TSE/Diar/BSS/全本地引擎）
+python3 scripts/verify_local_models.py
 
 # 环境探测（输出 JSON）
 python3 scripts/probe_env.py
@@ -24,9 +30,11 @@ python3 scripts/simulate_demo.py
 python3 scripts/benchmark_stream.py
 ```
 
-当前环境实测结果（详见 `docs/04-verification-report.md`）：
+当前环境实测结果（详见 `docs/04-verification-report.md`、`docs/07-local-models-and-verification.md`）：
 
-- `pytest`：**95 passed**（连续两次一致）；语句覆盖率 **95%**（`artifacts/coverage.txt`，需 `coverage` 包）。
+- `pytest`：**97 passed, 4 skipped**（9.66 s）。
+- 本地模型真实权重 CPU smoke：**8/8 通过**（`artifacts/local_models_verification.json`）；模型文件 31 个、2.15 GB，`models/MANIFEST.json` 记录 SHA-256；FSMN-VAD/ASR/声纹/TSE/BSS/Diar 全部从项目 `models/` 离线加载。
+- 声纹注意：示例音频同人 cosine=0.667，低于引擎默认 `identity_min_score=0.70`，上线前需真机校准阈值。
 - demo：8 场景全部通过内置断言，输出 23 条事件。
 - benchmark（仅仿真，无 GPU）：`max_main_rtf_mean = 0.0165 < 0.5`；BSS 人为延迟 0.2 s 时主链路 `main_rtf = 0.0115`，验证非阻塞。
 
@@ -40,21 +48,27 @@ robot_voice_input/
 │   ├── 03-todo-checklist.md               # TODO 与完成状态
 │   ├── 04-verification-report.md          # 验证报告与需求追踪矩阵
 │   ├── 05-process-log.md                  # 过程留档（缺陷、命令、修复）
-│   └── 06-model-integration-and-deployment.md  # 真实模型接入、线程安全、GPU 发布门禁
+│   ├── 06-model-integration-and-deployment.md  # 真实模型接入、线程安全、GPU 发布门禁
+│   └── 07-local-models-and-verification.md # 本地模型下载、离线加载与 CPU 真实推理验证
 ├── src/rvi/
 │   ├── config.py                          # EngineConfig 与跨字段校验
 │   ├── types.py                           # 后端 I/O、事件数据类与 JSON 序列化
 │   ├── audio.py                           # 有界 AudioRingBuffer 等
+│   ├── models.py                          # 项目本地 models/ 路径解析与完整性检查
+│   ├── local_runtime.py                   # 全本地后端/引擎装配工厂
 │   ├── backends/
 │   │   ├── base.py                        # 后端 Protocol 与 BackendUnavailableError
 │   │   ├── aec.py                         # LoopbackAec（仿真/无参考降级语义）
 │   │   ├── vad.py                         # EnergyVadBackend（仿真）
-│   │   ├── funasr_vad.py                  # FunASR FSMN-VAD 流式适配器（懒加载）
-│   │   ├── sensevoice.py                  # SenseVoiceSmall 分段 ASR 适配器
-│   │   ├── nemotron_diarization.py        # Nemotron-3-Diarization 流式适配器
-│   │   ├── wesep_tse.py                   # WeSep Online BSRNN runner 契约适配器
-│   │   ├── mossformer2_bss.py             # MossFormer2 BSS runner 契约适配器
-│   │   ├── voiceprint_onnx.py             # 通用 ONNX 声纹适配器
+│   │   ├── funasr_vad.py                  # FunASR FSMN-VAD 流式适配器（默认本地模型）
+│   │   ├── sensevoice.py                  # SenseVoiceSmall 分段 ASR 适配器（默认本地模型）
+│   │   ├── nemotron_diarization.py        # Nemotron-3-Diarization 流式适配器（默认本地模型）
+│   │   ├── wesep_tse.py                   # WeSep Online BSRNN 适配器（本地 ONNX runner + 参考库）
+│   │   ├── mossformer2_bss.py             # MossFormer2 BSS 适配器（本地 runner）
+│   │   ├── mossformer2_runner.py          # MossFormer2 本地 checkpoint 推理 runner
+│   │   ├── _mossformer2/                  # vendored ClearerVoice-Studio 网络代码（Apache-2.0）
+│   │   ├── voiceprint_onnx.py             # ONNX 声纹适配器（默认本地 CAM++）
+│   │   ├── voiceprint_features.py         # CAM++ kaldi fbank 特征
 │   │   └── sim.py                         # 合成音色/谱声纹/仿真 TSE/BSS/Diar/ASR
 │   └── core/
 │       ├── engine.py                      # VoiceInputEngine 主链路 + 异步 BSS
@@ -66,9 +80,12 @@ robot_voice_input/
 ├── scripts/
 │   ├── probe_env.py
 │   ├── simulate_demo.py
-│   └── benchmark_stream.py
-├── tests/                                 # pytest：单元、合约、集成
-├── artifacts/                             # 验证产物（env/coverage/demo/benchmark）
+│   ├── benchmark_stream.py
+│   ├── download_models.py                 # 幂等下载/校验模型 + 生成 models/MANIFEST.json
+│   └── verify_local_models.py             # 本地模型真实权重 CPU smoke 验证
+├── models/                                # 本地模型权重（2.15 GB，gitignore；MANIFEST.json）
+├── tests/                                 # pytest：单元、合约、集成、本地模型路径/离线加载
+├── artifacts/                             # 验证产物（env/coverage/demo/benchmark/local_models_verification）
 ├── pyproject.toml
 └── README.md
 ```
@@ -89,12 +106,12 @@ from rvi.backends.sim import (
 engine = VoiceInputEngine(
     EngineConfig(),
     aec=LoopbackAec(),                             # 真实部署替换为宿主 AEC
-    vad=EnergyVadBackend(),                        # 真实部署替换为 FsmnVadBackend()
+    vad=EnergyVadBackend(),                        # 真实：FsmnVadBackend()（默认本地模型）
     diarization=ScriptedDiarizationBackend([]),    # 真实：NemotronDiarizationBackend()
     asr=ScriptedAsrBackend([]),                    # 真实：SenseVoiceAsrBackend()
-    voiceprint=SpectralVoiceprintBackend(),
-    tse=None,                                      # 真实：WesepOnlineBsrnnBackend(runner=...)
-    bss=None,                                      # 真实：MossFormer2BssBackend(runner=...)
+    voiceprint=SpectralVoiceprintBackend(),        # 真实：OnnxVoiceprintBackend()（默认本地 CAM++）
+    tse=None,                                      # 真实：WesepOnlineBsrnnBackend()（本地 ONNX，需 register_reference）
+    bss=None,                                      # 真实：MossFormer2BssBackend()（本地 MossFormer2）
 )
 
 # 每个 20 ms 输入 320 采样 float32 单声道；ref_chunk 为与 mic 对齐的 TTS 回放参考
@@ -103,6 +120,16 @@ events = engine.process_chunk(chunk, ref=None, tts_active=False)
 events += engine.wait_async(timeout=5.0)
 events += engine.close()
 # 事件：speech.started / barge_in.candidate / utterance.discarded / turn.final / turn.revision
+```
+
+全本地模型一键装配（详见 `rvi.local_runtime`）：
+
+```python
+from rvi.local_runtime import build_local_backends, build_local_engine
+
+backends = build_local_backends()
+engine = build_local_engine(backends=backends)
+# 首次调用时才加载权重；缺失模型会抛 BackendUnavailableError 并提示下载脚本
 ```
 
 ## 事件契约
@@ -130,14 +157,18 @@ events += engine.close()
 | 验证报告/追踪矩阵 | `docs/04-verification-report.md` |
 | 过程留档 | `docs/05-process-log.md` |
 | 真实模型接入与部署门禁 | `docs/06-model-integration-and-deployment.md` |
+| 本地模型下载与 CPU 真实推理验证 | `docs/07-local-models-and-verification.md` |
 | 环境探测 | `artifacts/env_probe.json` |
 | 覆盖率 | `artifacts/coverage.txt` |
 | Demo 事件/汇总 | `artifacts/demo_events.jsonl`、`artifacts/demo_summary.json` |
 | 基准 | `artifacts/benchmark.json` |
+| 本地模型验证 | `artifacts/local_models_verification.json` |
+| 模型清单（本地，gitignore） | `models/MANIFEST.json` |
 
 ## 已知限制
 
-- 真实 FSMN-VAD / Nemotron-3-Diarization / WeSep / MossFormer2 / SenseVoice / ONNX 声纹 / 真机 AEC 均未在本环境实测，必须按 `docs/06` 第 8 节门禁验证。
-- WeSep Online BSRNN 上游为研究预览，当前通过外部 `runner` 注入；SenseVoiceSmall 为分段最终 ASR，非原生流式。
+- 真实模型已在 CPU 完成本地权重 smoke 验证（`docs/07`），但 GPU/真机精度、时延、显存与真机 AEC 仍未验证，必须按 `docs/06` 第 8 节门禁验收。
+- 声纹同人 cosine=0.667 低于默认 0.70，需真机/领域音频校准阈值；WeSep ONNX 为非官方转换权重，许可证需复核；MossFormer2 CPU 推理慢（2 s 音频约 15–32 s），生产需 GPU 异步运行。
+- WeSep Online BSRNN 上游为研究预览，默认本地 ONNX runner 需要先 `register_reference()` 注册参考音频；SenseVoiceSmall 为分段最终 ASR，非原生流式。
 - 主线程与 BSS 工作线程共享 ASR 实例；真实 FunASR 模型上线前必须采用独立实例、互斥锁或独立进程方案（`docs/06` 7.1）。
 - 声纹文件权限已强制 0600，生产加密/KMS 与合规审计待接入。

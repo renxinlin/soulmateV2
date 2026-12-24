@@ -16,10 +16,12 @@ The heavy dependencies are lazy-loaded. Tests inject a fake processor/model.
 
 from __future__ import annotations
 
+import os
 from typing import Any, List, Optional, Tuple
 
 import numpy as np
 
+from ..models import require_model_dir
 from ..types import DiarizationResult
 from .base import BackendUnavailableError
 
@@ -58,7 +60,7 @@ class NemotronDiarizationBackend:
         self,
         model: Any = None,
         processor: Any = None,
-        model_name: str = "nvidia/Nemotron-3-Diarization",
+        model_name: Optional[str] = None,
         device_map: str = "auto",
         streaming_mode: str = "ultra_low_latency",
         sample_rate: int = 16000,
@@ -110,22 +112,44 @@ class NemotronDiarizationBackend:
             raise BackendUnavailableError(
                 "Nemotron diarization requires `transformers` (streaming "
                 "support) and `torch`. Install with `pip install -U transformers "
-                "accelerate torch` and ensure the model is downloadable."
+                "accelerate torch` and run `python3 scripts/download_models.py` "
+                "to populate <project>/models/diarization/nemotron-3-diarization."
             ) from exc
-        try:  # pragma: no cover - model download dependent
+        model_ref = self.model_name
+        try:  # pragma: no cover - model load dependent
             if self._processor is None:
-                self._processor = AutoProcessor.from_pretrained(self.model_name)
+                model_ref = model_ref or self._default_local_model()
+                self._processor = AutoProcessor.from_pretrained(
+                    model_ref, **self._local_only_kwargs(model_ref)
+                )
             if self._model is None:
+                model_ref = model_ref or self._default_local_model()
                 self._model = AutoModelForAudioFrameClassification.from_pretrained(
-                    self.model_name, device_map=self.device_map
+                    model_ref,
+                    device_map=self.device_map,
+                    **self._local_only_kwargs(model_ref),
                 )
             self._processor.set_streaming_mode(self.streaming_mode)
             self._torch = torch
             self._loaded = True
+        except BackendUnavailableError:
+            raise
         except Exception as exc:  # pragma: no cover
             raise BackendUnavailableError(
-                f"failed to load Nemotron diarization model {self.model_name!r}: {exc}"
+                f"failed to load Nemotron diarization model {model_ref!r}: {exc}"
             ) from exc
+
+    def _default_local_model(self) -> str:
+        try:
+            path = str(require_model_dir("diarization"))
+        except FileNotFoundError as exc:
+            raise BackendUnavailableError(str(exc)) from exc
+        self.model_name = path
+        return path
+
+    @staticmethod
+    def _local_only_kwargs(model_ref: Optional[str]) -> dict:
+        return {"local_files_only": True} if model_ref and os.path.isdir(model_ref) else {}
 
     # ---- audio buffer helpers -------------------------------------------
     def _append_audio(self, audio: np.ndarray, start_sample: int) -> None:

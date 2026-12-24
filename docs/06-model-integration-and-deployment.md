@@ -1,8 +1,9 @@
 # 真实模型接入与部署说明
 
-- 版本：v1.0（2026-12-21）
+- 版本：v1.1（2026-12-24）
 - 适用范围：将 `src/rvi` 的无模型编排引擎接入真实 FSMN-VAD / Nemotron-3-Diarization / WeSep Online BSRNN / MossFormer2 / SenseVoiceSmall / 声纹 ONNX / 真机 AEC 时的集成方式、线程模型、资源约束与发布门禁。
-- 重要声明：本环境（4 核 CPU、无 GPU、无 torch/funasr/transformers）**未执行任何真实模型推理**。`tests/test_real_adapters.py` 仅使用注入 fake model/processor/session 验证适配器契约与懒加载错误；所有真实精度、时延、显存与端到端指标均属于 **GPU/真机发布门禁（pending）**，严禁以仿真结果替代。
+- 重要声明：2026-12-24 已将全部模型权重下载到项目 `models/`，所有模型后端默认离线加载项目本地权重，并在当前 4 核 CPU 环境完成真实权重推理 smoke 验证（详见 `docs/07-local-models-and-verification.md` 与 `artifacts/local_models_verification.json`）。该验证仅覆盖 CPU 小样本 smoke，**不代表 GPU/真机精度、时延、显存与发布门禁验收**；`docs/06` 第 8 节门禁仍为 pending，严禁以 CPU smoke 或仿真结果替代。
+- 离线加载约定：权重目录由 `rvi.models` 统一解析，默认 `<project>/models`，可用 `RVI_MODELS_DIR` 覆盖；缺失时后端抛出 `BackendUnavailableError` 并提示运行 `python3 scripts/download_models.py`，不自动联网下载。适配器合约测试（`tests/test_real_adapters.py` 等）仍使用注入 fake model/processor/session，不冒充真实推理。
 
 ## 1. 模块与真实后端映射
 
@@ -25,13 +26,17 @@ pip install numpy scipy pytest
 # 真实模型（按目标 GPU 的 CUDA 版本选择 torch 轮子）
 pip install torch torchaudio --index-url <对应 CUDA 的 PyTorch 源>
 pip install funasr modelscope transformers accelerate onnxruntime-gpu
+pip install kaldi-native-fbank soundfile sentencepiece einops rotary-embedding-torch==0.8.3 torchinfo
+# 或使用项目可选依赖：pip install -e ".[real]"
 ```
 
 说明：
 
-- 生产环境应将模型权重下载为本地目录，经哈希校验后随镜像发布，避免启动时访问外网；`disable_update=True` 仅关闭更新检查，不替代离线权重管理。
+- 模型权重已下载为项目本地目录 `models/`（含 `MANIFEST.json` 记录来源/大小/SHA-256），`python3 scripts/download_models.py --verify` 可离线校验；生产镜像应随包发布该目录或通过 `RVI_MODELS_DIR` 指向只读卷。
+- `disable_update=True` 仅关闭更新检查，不替代离线权重管理。
 - 首次加载模型会在第一次 `process_chunk` 时懒加载，可能带来数秒停顿；上线前必须执行预热（见 7.1 节）。
-- WeSep / MossFormer2 当前仓库不提供可直接 import 的稳定推理类，适配器要求注入 `runner` 回调；具体导出与封装见第 6 节。
+- 当前已提供项目本地 runner：声纹默认加载 CAM++ ONNX + 项目 fbank 特征；TSE 默认加载本地 WeSep ONNX（`WesepOnnxRunner`）；BSS 默认加载本地 MossFormer2 checkpoint（`MossFormer2LocalRunner`，vendored ClearerVoice-Studio 网络）；仍保留注入 `runner` 回调的契约以支持外部导出/远端执行。
+- 一键装配本地后端/引擎可使用 `rvi.local_runtime.build_local_backends()` / `build_local_engine()`。
 
 ## 2. AEC 与回声参考
 
@@ -50,12 +55,12 @@ pip install funasr modelscope transformers accelerate onnxruntime-gpu
 ```python
 from rvi.backends.funasr_vad import FsmnVadBackend
 
-vad = FsmnVadBackend(
-    model_name="fsmn-vad",   # 或本地模型目录
+vad = FsmnVadBackend(          # 默认从 <project>/models/vad/fsmn-vad 加载
     device="cpu",
     frame_ms=10,
     chunk_ms=200,
 )
+# 也可显式 model_name="/abs/path/models/vad/fsmn-vad"
 ```
 
 契约要点（已由 fake model 测试覆盖）：
@@ -71,8 +76,7 @@ vad = FsmnVadBackend(
 ```python
 from rvi.backends.nemotron_diarization import NemotronDiarizationBackend
 
-diar = NemotronDiarizationBackend(
-    model_name="nvidia/Nemotron-3-Diarization",
+diar = NemotronDiarizationBackend(  # 默认从 <project>/models/diarization/nemotron-3-diarization 加载
     device_map="auto",
     streaming_mode="ultra_low_latency",  # 320 ms；另有 very_low_latency=640 ms / low_latency=1040 ms
     sample_rate=16000,
@@ -93,7 +97,7 @@ diar = NemotronDiarizationBackend(
 
 - 引擎默认 `diar_chunk_ms=320`，配置校验只约束 `end_silence_ms >= diar_chunk_ms + process_ms`，**不知道真实模型缓冲延迟**。`ultra_low_latency`（0.32 s）与默认 500 ms 结束静音兼容；若改为 `very_low_latency`(0.64 s) 或 `low_latency`(1.04 s)，必须同步增大 `end_silence_ms`（建议 ≥ 模型缓冲延迟 + `process_ms` + 100 ms 余量），否则端点先于 diar 尾部输出触发，重叠率会漏算尾部帧。
 - 模型卡给出 RTX PRO 5000 BF16 上 0.32 s 模式 RTFx 约 12.5（eager）/ 54（compiled），仅作容量估算参考，必须用目标硬件实测。
-- 离线部署可选 `device_map`、本地目录与 `torch_dtype`（通过注入已加载的 `model` / `processor` 实现自定义加载参数）。
+- 离线部署：默认自动解析本地目录并启用 `local_files_only=True`；可用 `model_name` 显式指定本地目录，或通过注入已加载的 `model` / `processor` 自定义 `torch_dtype` 等参数。CPU smoke 验证已通过（4.2 s 两段音频：slot0=0.936 / slot1=0.921，峰值 RSS≈813 MB）。
 
 ## 5. 声纹：OnnxVoiceprintBackend 与注册库
 
@@ -105,14 +109,19 @@ def feature_fn(audio: np.ndarray, sample_rate: int) -> np.ndarray:
     # 返回形状 (1, T, D) 或模型期望的输入形状。
     ...
 
-vp = OnnxVoiceprintBackend(
+# 默认：<project>/models/voiceprint/campplus/speech_campplus_sv_zh_en_16k-common_advanced.onnx
+# + campplus_fbank_features（80 维 povey fbank + CMN）
+vp = OnnxVoiceprintBackend()
+
+# 自定义导出模型时再显式传 model_path / feature_fn / session
+vp_custom = OnnxVoiceprintBackend(
     model_path="models/eres2net.onnx",
     feature_fn=feature_fn,
     input_name=None,  # 默认取 session 第一个输入
 )
 ```
 
-- 例如 WeSpeaker 的 ERes2Net / CAM++ 导出 ONNX 后接入；`session.run` 的第一个输出展平为一维 embedding。
+- 默认本地模型为 CAM++ ONNX（192 维 embedding）；`session.run` 的第一个输出展平为一维 embedding。CPU smoke 验证：同人 cosine=0.667、异人=0.067（注意同人分数低于默认 `identity_min_score=0.70`，上线前需真机校准）。
 - **嵌入空间必须一致**：`VoiceprintRegistry` 中注册模板、`OnnxVoiceprintBackend` 输出、以及 TSE 目标 cue 必须来自兼容的声纹编码器。WeSep 若使用 WeSpeaker 嵌入作为 speaker cue，需确认与注册库使用同一模型/维度/归一化；否则为 TSE 单独提供 cue 映射，不能混用。
 - 注册质量门控（引擎/注册库强制）：时长 ≥ `voiceprint_min_enroll_ms`（默认 1500 ms）、RMS ≥ `voiceprint_min_rms`、`echo_active=False`、`overlap=False`；不满足抛 `EnrollmentRejected`。
 - 身份识别采用 top-1 余弦分数 `>= identity_min_score` 且与 top-2 的 margin `>= identity_min_margin` 双阈值；阈值必须在真机数据上校准（见 8.1 节）。
@@ -123,7 +132,8 @@ vp = OnnxVoiceprintBackend(
 
 ### 6.1 WeSep Online BSRNN（TSE）
 
-- 上游现状：WeSep 为研究预览（v0.1），Online BSRNN 未提供开箱即用的生产推理接口；本项目只提供契约适配器 `WesepOnlineBsrnnBackend(runner=...)`。
+- 上游现状：WeSep 为研究预览（v0.1），Online BSRNN 未提供开箱即用的生产推理接口；本项目提供契约适配器 `WesepOnlineBsrnnBackend(runner=...)`，并在 `runner=None` 时默认装配项目本地 `WesepOnnxRunner`（`models/tse/wesep-bsrnn-ecapa-onnx/model.onnx`，hf-mirror `yaleh/wesep-bsrnn-ecapa-onnx` 非官方转换权重，许可证需发布前复核）。
+- 本地 ONNX runner 接收 mixture + reference 波形；面向引擎的 cue 是声纹 embedding，因此通过 `register_reference(reference_audio, speaker_id, embedding=None)` 建立参考音频库，并用声纹 cue 余弦匹配（默认阈值 0.95）；无匹配时抛 `BackendUnavailableError` 让引擎回退 RAW_DEGRADED + BSS。CPU smoke 验证：3.72 s 混合 SI-SDR -4.02 → 11.45 dB。
 - `runner` 签名：`runner(audio: np.ndarray, cue: np.ndarray) -> np.ndarray`，输入输出均为 1-D `float32`，输出长度必须与输入相同且有限；适配器会做输入规格与输出校验，未配置 runner 抛 `BackendUnavailableError`。
 - 引擎只在 `overlap=True && tse_enabled && cue is not None` 时调用；cue 优先取已注册身份模板（`tse_use_enrolled_cue=True`），否则取 track 累积 embedding。TSE 任何异常都会计数 `tse_errors` 并回退 `raw_degraded` + 异步 BSS（若可用），不中断主链路。
 - 导出/部署建议：按 utterance 整段或窗口级流式导出，验证输出幅度/延迟与相位一致性；记录 `tse_routes / tse_errors / overlap_utterances` 比例。
@@ -131,7 +141,7 @@ vp = OnnxVoiceprintBackend(
 ### 6.2 MossFormer2（BSS，异步兜底）
 
 - 公开权重（如 ClearerVoice-Studio `MossFormer2_SS_16K`）为 16 kHz、常见 2 说话人、非因果整段模型；**只能异步运行**，不得放入主链路。
-- `MossFormer2BssBackend(runner=...)`，`runner(audio) -> list[np.ndarray | BssSource]`；适配器取前 `max_sources`（默认 2）路并校验非空、1-D、有限。
+- `MossFormer2BssBackend(runner=...)`，`runner(audio) -> list[np.ndarray | BssSource]`；`runner=None` 时默认装配项目本地 `MossFormer2LocalRunner`（`models/bss/mossformer2-ss-16k/last_best_checkpoint.pt` + vendored ClearerVoice-Studio 网络，复刻官方分段/RMS 解码）。适配器取前 `max_sources`（默认 2）路并校验非空、1-D、有限。CPU smoke 验证：2 s 混合 SI-SDR -4.93 → 10.61/13.45 dB（CPU 推理约 15–32 s，生产必须 GPU 异步运行）。
 - 引擎在以下情况提交 BSS 任务：重叠但无 cue / TSE 关闭 / TSE 不可用 / TSE 异常。任务携带 `utt_id`、整段干净音频与起止采样点，进入有界队列（默认 8）与单后台工作线程；队列满立即丢弃并计数 `bss_dropped_jobs`，不阻塞 `process_chunk`。
 - 工作线程对每路分离音频：提取声纹 → 注册库识别（未命中为 `unknown_bss_i`）→ 用相同时间范围调用 ASR → 组装 `SpeakerSegment(source="bss")`；引擎主线程在 `process_chunk`/`wait_async` 中消费结果，经 `ResultArbiter` 生成 `turn.revision`（`revision=canonical+1`、`trigger_dialogue=False`、`floor_reason="revision_only"`）；与 canonical 等价时抑制并计数 `bss_revisions_suppressed`；失败计数 `bss_failed_jobs`。
 - `bss_async=False` 仅用于离线/测试（在引擎线程内联执行）。
@@ -141,8 +151,7 @@ vp = OnnxVoiceprintBackend(
 ```python
 from rvi.backends.sensevoice import SenseVoiceAsrBackend
 
-asr = SenseVoiceAsrBackend(
-    model_name="iic/SenseVoiceSmall",  # ModelScope；HF 可用 "FunAudioLLM/SenseVoiceSmall"
+asr = SenseVoiceAsrBackend(          # 默认从 <project>/models/asr/sensevoice-small 加载
     device="cuda:0",
     language="auto",
     use_itn=True,
@@ -154,6 +163,7 @@ asr = SenseVoiceAsrBackend(
 - 语言：SenseVoice 支持 zh / yue / en / ja / ko 与 auto；输出为分段级最终结果，**非原生流式**，中间 partial 不在本期范围。依赖 VAD/端点切分，单段过长会显著增加延迟；引擎默认 `max_utterance_ms=12000`，需确保送入 ASR 的单段音频通常 ≤ 10 s（官方建议 SenseVoice 处理短句）。
 - 官方基准 10 s 音频 GPU 推理约 70 ms，仅作量级参考；真实目标硬件需测 P50/P95。
 - 长音频/热词/标点：`use_itn=True` 启用逆文本正规化；如需热词或更强标点，需在适配器层扩展 FunASR 参数或在后处理接入，不得伪称现有适配器已支持。
+- CPU smoke 验证：两个示例音频转写分别为“也不容易，也是呃五出六进，也经历了很多。”与“🎼其实我觉得人是一个多重的社会属性的动物。”，language=zh。
 
 ### 7.1 线程安全与预热（重要）
 
@@ -217,18 +227,24 @@ asr = SenseVoiceAsrBackend(
 
 ```python
 from rvi import EngineConfig, VoiceInputEngine
+from rvi.local_runtime import build_local_backends, build_local_engine
 
-engine = VoiceInputEngine(
-    EngineConfig(),
-    aec=host_aec,                 # 或 LoopbackAec() 仅用于仿真
-    vad=FsmnVadBackend(),
-    diarization=NemotronDiarizationBackend(streaming_mode="ultra_low_latency"),
-    asr=asr,                      # 注意 7.1 节线程安全
-    voiceprint=vp,
-    tse=WesepOnlineBsrnnBackend(runner=tse_runner),
-    bss=MossFormer2BssBackend(runner=bss_runner),
-    registry=registry,
-)
+# 全项目本地模型装配（默认 <project>/models；后端懒加载）
+backends = build_local_backends()
+engine = build_local_engine(backends=backends)
+
+# 也可逐项注入宿主 AEC / 自定义 runner / registry：
+# engine = VoiceInputEngine(
+#     EngineConfig(),
+#     aec=host_aec,                 # 或 LoopbackAec() 仅用于仿真
+#     vad=FsmnVadBackend(),
+#     diarization=NemotronDiarizationBackend(streaming_mode="ultra_low_latency"),
+#     asr=asr,                      # 注意 7.1 节线程安全
+#     voiceprint=vp,
+#     tse=WesepOnlineBsrnnBackend(...),
+#     bss=MossFormer2BssBackend(...),
+#     registry=registry,
+# )
 
 # 20 ms 周期：mic_chunk/ref_chunk 为 320 采样 float32 1-D
 events = engine.process_chunk(mic_chunk, ref_chunk, tts_active)
@@ -255,7 +271,8 @@ for event in events:
 
 ## 11. 发布前检查清单
 
-- [ ] 目标 GPU 上安装并离线加载全部真实模型与权重哈希留档；
+- [x] 项目本地 `models/` 权重离线加载与 SHA-256 校验（CPU；`models/MANIFEST.json`、`scripts/verify_local_models.py`，见 `docs/07`）
+- [ ] 目标 GPU 上重新验证离线加载全部真实模型并记录 GPU 显存/时延/精度；
 - [ ] 完成 8.1 节全部门禁并填入实测结果（模型版本、数据集、硬件、P50/P95）；
 - [ ] 完成 ASR 线程安全方案（独立实例/锁/进程）与压测；
 - [ ] 真机 AEC 参考时钟对齐、ERLE、双讲与误打断测试；

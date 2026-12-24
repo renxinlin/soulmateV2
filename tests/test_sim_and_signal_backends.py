@@ -263,6 +263,12 @@ def test_loopback_aec_paths() -> None:
     assert res_echo.erle_db > 20.0
     assert float(np.sqrt(np.mean(res_echo.clean ** 2))) < 1e-4
 
+    # Exact half-gain echo cancels to zero; ERLE must still report the cap.
+    res_exact = aec.process((0.5 * ref).astype(np.float32), ref, True, SR)
+    assert res_exact.echo_active is True
+    assert res_exact.erle_db > 20.0
+    assert float(np.sqrt(np.mean(res_exact.clean ** 2))) < 1e-4
+
     # Near-end dominant: echo flag drops, near-end speech remains in clean.
     near = synth_voice("alice", 500, amplitude=0.25)
     mic_mix = (0.4 * ref + near).astype(np.float32)
