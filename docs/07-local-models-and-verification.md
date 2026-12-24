@@ -27,6 +27,21 @@
 
 完整文件级来源、字节数与 SHA-256 见 `models/MANIFEST.json`（由 `scripts/download_models.py` 生成；`models/` 已加入 `.gitignore`，避免 2.1 GB 权重进入 Git）。
 
+### 2.1 GitHub Release 离线资产包
+
+- Release：<https://github.com/renxinlin/soulmateV2/releases/tag/models-v1>（tag `models-v1`）
+- 资产：`vad.tar.gz`、`asr.tar.gz`、`diarization.tar.gz`、`voiceprint.tar.gz`、`tse.tar.gz`、`bss.tar.gz`、`samples.tar.gz`、`MANIFEST.json`、`SHA256SUMS`；压缩后约 1.7 GB，单个资产均小于 GitHub Release 2 GiB 上限。
+- 拉取命令：
+
+```bash
+python3 scripts/download_models.py --release
+# 也可仅拉取部分模块：
+python3 scripts/download_models.py --release --only vad
+```
+
+- 脚本通过公开 GitHub API 解析 Release 资产，按 `SHA256SUMS` 校验后安全解压到 `models/`，随后执行与本地一致的大小/SHA-256 完整性校验；`--release-repo`、`--release-tag` 可覆盖默认仓库/tag。
+- 许可提示：Release 资产保留各模型原始 `README.md` / `LICENSE`；WeSep TSE 权重再分发许可仍未确认（见其 `THIRD_PARTY_NOTICES`），发布/使用前需复核。
+
 依赖（真实模型可选组 `pip install -e ".[real]"` 已补充）：`torch`、`torchaudio`、`funasr`、`modelscope`、`transformers`、`accelerate`、`onnxruntime`、`kaldi-native-fbank`、`soundfile`、`sentencepiece`、`einops`、`rotary-embedding-torch==0.8.3`、`torchinfo`。当前环境为 Python 3.12.16、4 CPU、无 GPU。
 
 ## 3. 代码接入方式
@@ -61,7 +76,7 @@
 
 ### 3.4 下载与验证脚本
 
-- `scripts/download_models.py`：幂等下载/跳过、大小与 SHA-256 校验、`--only`、`--verify`、生成 `models/MANIFEST.json`；不写入任何凭据。
+- `scripts/download_models.py`：支持上游（ModelScope/hf-mirror）与 GitHub Release（`--release`，默认 `models-v1`）两种来源；幂等下载/跳过、大小与 SHA-256 校验、`--only`、`--verify`、生成 `models/MANIFEST.json`；不写入任何凭据。
 - `scripts/verify_local_models.py`：按模块子进程隔离，设置 `HF_HUB_OFFLINE=1` / `TRANSFORMERS_OFFLINE=1` 等离线环境变量，真实推理并写出 `artifacts/local_models_verification.json`；支持 `--only vad,asr,...`。
 
 ## 4. 验证结果（2026-12-24，CPU 本地真实权重）

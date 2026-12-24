@@ -4,7 +4,7 @@
 
 核心目标：在单麦 16 kHz 输入下，把 **AEC → VAD/端点 → 流式 Diarization/声纹 Track → 重叠路由（RAW / TSE / RAW_DEGRADED）→ ASR → Floor/仲裁** 组织成 20 ms 处理节拍的事件驱动引擎；未知重叠时由**异步 BSS**补做分离与转写，通过 `turn.revision` 修订 canonical 结果且不重复触发对话。
 
-> 重要声明：当前仓库在无 GPU 的 4 核 CPU 环境开发。全部模型权重已下载到项目 `models/`（2.15 GB，本地 `.gitignore`），所有模型后端默认离线加载项目本地权重，并已完成 **CPU 本地真实权重 smoke 验证**（8/8 通过，见 `docs/07` 与 `artifacts/local_models_verification.json`）。该验证只证明本地模型可加载、可推理、模块链路可用；**GPU/真机精度、P50/P95 时延、显存、真机 AEC 与 8 小时稳定性仍按 `docs/06` 第 8 节保持 pending**，不能用 CPU smoke 或仿真结果替代。
+> 重要声明：当前仓库在无 GPU 的 4 核 CPU 环境开发。全部模型权重已下载到项目 `models/`（2.15 GB，本地 `.gitignore`；同时提供 GitHub Release `models-v1` 离线资产包，约 1.7 GB，可用 `python3 scripts/download_models.py --release` 拉取），所有模型后端默认离线加载项目本地权重，并已完成 **CPU 本地真实权重 smoke 验证**（8/8 通过，见 `docs/07` 与 `artifacts/local_models_verification.json`）。该验证只证明本地模型可加载、可推理、模块链路可用；**GPU/真机精度、P50/P95 时延、显存、真机 AEC 与 8 小时稳定性仍按 `docs/06` 第 8 节保持 pending**，不能用 CPU smoke 或仿真结果替代。
 
 ## 快速开始
 
@@ -16,6 +16,9 @@ python3 -m pytest
 
 # 模型权重校验（离线，不下载）
 python3 scripts/download_models.py --verify
+
+# 无本地 models/ 时，从 GitHub Release 拉取全部模型资产（约 1.7 GB，自动校验 SHA256）
+python3 scripts/download_models.py --release
 
 # 本地模型真实权重 CPU smoke 验证（VAD/ASR/声纹/AEC/TSE/Diar/BSS/全本地引擎）
 python3 scripts/verify_local_models.py
@@ -81,7 +84,7 @@ robot_voice_input/
 │   ├── probe_env.py
 │   ├── simulate_demo.py
 │   ├── benchmark_stream.py
-│   ├── download_models.py                 # 幂等下载/校验模型 + 生成 models/MANIFEST.json
+│   ├── download_models.py                 # 幂等下载/校验模型（上游或 GitHub Release）+ 生成 MANIFEST.json
 │   └── verify_local_models.py             # 本地模型真实权重 CPU smoke 验证
 ├── models/                                # 本地模型权重（2.15 GB，gitignore；MANIFEST.json）
 ├── tests/                                 # pytest：单元、合约、集成、本地模型路径/离线加载

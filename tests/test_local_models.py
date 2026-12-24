@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util
+import io
+import sys
+import tarfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -138,3 +143,40 @@ def test_campplus_feature_extractor_shape(monkeypatch, tmp_path) -> None:
     assert first.ndim == 3 and first.shape[0] == 1 and first.shape[2] == 80
     assert first.shape[1] > 0
     np.testing.assert_array_equal(first, second)
+
+
+def _load_download_models_script():
+    path = Path(__file__).resolve().parents[1] / "scripts" / "download_models.py"
+    spec = importlib.util.spec_from_file_location("download_models", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_release_helpers_parse_checksums_and_safe_extract(tmp_path) -> None:
+    script = _load_download_models_script()
+    sums = script.parse_sha256sums(
+        f"{'a' * 64}  vad.tar.gz\n{'b' * 64} *MANIFEST.json\n"
+    )
+    assert sums == {"vad.tar.gz": "a" * 64, "MANIFEST.json": "b" * 64}
+
+    src = tmp_path / "src"
+    (src / "vad").mkdir(parents=True)
+    (src / "vad" / "x.txt").write_text("ok")
+    good = tmp_path / "good.tar.gz"
+    with tarfile.open(good, "w:gz") as archive:
+        archive.add(src / "vad", arcname="vad")
+    root = tmp_path / "models"
+    root.mkdir()
+    script._safe_extract(good, root)
+    assert (root / "vad" / "x.txt").read_text() == "ok"
+
+    bad = tmp_path / "bad.tar.gz"
+    with tarfile.open(bad, "w:gz") as archive:
+        info = tarfile.TarInfo("../escape.txt")
+        info.size = 3
+        archive.addfile(info, io.BytesIO(b"bad"))
+    with pytest.raises(RuntimeError):
+        script._safe_extract(bad, root)

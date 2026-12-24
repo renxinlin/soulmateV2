@@ -5,11 +5,14 @@ Sources
 -------
 * ModelScope ``https://www.modelscope.cn/api/v1/models/<repo>/repo``
 * hf-mirror ``https://hf-mirror.com/<repo>/resolve/main/<path>``
+* GitHub Release assets (``--release``), e.g. tag ``models-v1`` of
+  ``renxinlin/soulmateV2``
 
 The script is idempotent: existing files with the expected size (and known
 SHA-256 for weights) are skipped.  ``--verify`` checks everything without
-network access.  A ``models/MANIFEST.json`` records source, size and SHA-256
-for every file.
+network access.  ``--release`` downloads the per-module tarballs published as
+GitHub Release assets and extracts them under ``models/``.  A
+``models/MANIFEST.json`` records source, size and SHA-256 for every file.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import hashlib
 import json
 import os
 import sys
+import tarfile
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -31,6 +35,10 @@ DEFAULT_MODELS_ROOT = Path(os.environ.get("RVI_MODELS_DIR") or PROJECT_ROOT / "m
 
 MS_URL = "https://www.modelscope.cn/api/v1/models/{repo}/repo?Revision=master&FilePath={path}"
 HF_URL = "https://hf-mirror.com/{repo}/resolve/main/{path}"
+RELEASE_API_URL = "https://api.github.com/repos/{repo}/releases/tags/{tag}"
+DEFAULT_RELEASE_REPO = "renxinlin/soulmateV2"
+DEFAULT_RELEASE_TAG = "models-v1"
+RELEASE_MODEL_KINDS = ("vad", "asr", "diarization", "voiceprint", "tse", "bss", "samples")
 
 
 @dataclass(frozen=True)
@@ -213,6 +221,135 @@ def fetch(item: ModelFile, root: Path, verify_hash: bool = False) -> Dict[str, o
     raise RuntimeError(f"failed to download {item.relpath}: {last_error}")
 
 
+def parse_sha256sums(text: str) -> Dict[str, str]:
+    """Parse ``sha256sum`` output into ``{filename: digest}``."""
+    sums: Dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) >= 2 and len(parts[0]) == 64:
+            sums[parts[-1].lstrip("*")] = parts[0].lower()
+    return sums
+
+
+def _http_read(url: str, headers: Optional[Dict[str, str]] = None, timeout: int = 120) -> bytes:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "rvi-model-fetcher/1.0", **(headers or {})}
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read()
+
+
+def _download_release_asset(
+    url: str,
+    dest: Path,
+    *,
+    expected_size: Optional[int] = None,
+    expected_sha256: Optional[str] = None,
+    timeout: int = 120,
+) -> int:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
+    last_error: Optional[Exception] = None
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(
+                url, headers={"User-Agent": "rvi-model-fetcher/1.0"}
+            )
+            digest = hashlib.sha256()
+            total = 0
+            with urllib.request.urlopen(request, timeout=timeout) as response, tmp.open("wb") as out:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    digest.update(chunk)
+                    total += len(chunk)
+            if expected_size is not None and total != expected_size:
+                raise IOError(f"size mismatch: got {total}, expected {expected_size}")
+            if expected_sha256 is not None and digest.hexdigest() != expected_sha256:
+                raise IOError(
+                    f"sha256 mismatch: got {digest.hexdigest()}, expected {expected_sha256}"
+                )
+            os.replace(tmp, dest)
+            return total
+        except Exception as exc:  # network/verification failure
+            last_error = exc
+            print(f"[release-retry {attempt + 1}/3] {dest.name}: {exc}", flush=True)
+            time.sleep(2)
+    if tmp.exists():
+        tmp.unlink()
+    raise RuntimeError(f"failed to download release asset {dest.name}: {last_error}")
+
+
+def _safe_extract(tar_path: Path, root: Path) -> None:
+    root = root.resolve()
+    with tarfile.open(tar_path, "r:gz") as archive:
+        for member in archive.getmembers():
+            if member.issym() or member.islnk():
+                raise RuntimeError(f"refusing symlink in release asset: {member.name}")
+            target = (root / member.name).resolve()
+            if target != root and root not in target.parents:
+                raise RuntimeError(f"refusing unsafe path in release asset: {member.name}")
+        archive.extractall(root, filter="data")
+
+
+def download_release(
+    root: Path,
+    repo: str = DEFAULT_RELEASE_REPO,
+    tag: str = DEFAULT_RELEASE_TAG,
+    only: Optional[str] = None,
+    manifest: bool = True,
+) -> None:
+    """Download per-module tarballs from a GitHub Release and extract them."""
+    release = json.loads(
+        _http_read(
+            RELEASE_API_URL.format(repo=repo, tag=tag),
+            headers={"Accept": "application/vnd.github+json"},
+        )
+    )
+    assets = {asset["name"]: asset for asset in release.get("assets", [])}
+    kinds = [kind for kind in RELEASE_MODEL_KINDS if only is None or only in kind]
+    if not kinds:
+        raise RuntimeError(f"no release module matches --only={only!r}")
+
+    sums: Dict[str, str] = {}
+    if "SHA256SUMS" in assets:
+        sums_text = _http_read(assets["SHA256SUMS"]["browser_download_url"], timeout=60).decode()
+        sums = parse_sha256sums(sums_text)
+
+    for kind in kinds:
+        name = f"{kind}.tar.gz"
+        asset = assets.get(name)
+        if asset is None:
+            raise RuntimeError(f"release {repo}@{tag} has no asset named {name}")
+        dest = root / f".{name}"
+        size = _download_release_asset(
+            asset["browser_download_url"],
+            dest,
+            expected_size=asset.get("size"),
+            expected_sha256=sums.get(name),
+        )
+        try:
+            _safe_extract(dest, root)
+        finally:
+            dest.unlink(missing_ok=True)
+        print(f"[release] {name} {size} bytes extracted", flush=True)
+
+    if manifest and "MANIFEST.json" in assets:
+        asset = assets["MANIFEST.json"]
+        _download_release_asset(
+            asset["browser_download_url"],
+            root / "MANIFEST.json",
+            expected_size=asset.get("size"),
+            expected_sha256=sums.get("MANIFEST.json"),
+        )
+        print("[release] MANIFEST.json downloaded", flush=True)
+
+
 def write_manifest(root: Path, items: Iterable[ModelFile]) -> Path:
     files: Dict[str, Dict[str, object]] = {}
     for item in items:
@@ -263,12 +400,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--models-root", type=Path, default=DEFAULT_MODELS_ROOT)
     parser.add_argument("--only", default=None, help="limit to a model kind/path substring")
     parser.add_argument("--verify", action="store_true", help="verify without downloading")
+    parser.add_argument(
+        "--release",
+        action="store_true",
+        help="download per-module tarballs from a GitHub Release instead of upstream",
+    )
+    parser.add_argument("--release-repo", default=DEFAULT_RELEASE_REPO)
+    parser.add_argument("--release-tag", default=DEFAULT_RELEASE_TAG)
     parser.add_argument("--no-manifest", action="store_true", help="skip MANIFEST.json update")
     parser.add_argument("--jobs", type=int, default=3)
     args = parser.parse_args(argv)
     root = args.models_root.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     selected = [item for item in MODEL_FILES if _matches(item, args.only)]
+
+    if args.verify and args.release:
+        parser.error("--verify and --release cannot be combined")
 
     if args.verify:
         problems = verify_all(root, args.only)
@@ -277,6 +424,26 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print(f"[verify-failed] {problem}", flush=True)
             return 1
         print(f"[verify-ok] {len(selected)} files under {root}", flush=True)
+        return 0
+
+    if args.release:
+        try:
+            download_release(
+                root,
+                repo=args.release_repo,
+                tag=args.release_tag,
+                only=args.only,
+                manifest=not args.no_manifest,
+            )
+        except Exception as exc:
+            print(f"[release-failed] {exc}", flush=True)
+            return 1
+        problems = verify_all(root, args.only)
+        if problems:
+            for problem in problems:
+                print(f"[verify-failed] {problem}", flush=True)
+            return 1
+        print(f"[done] models ready at {root}", flush=True)
         return 0
 
     try:
