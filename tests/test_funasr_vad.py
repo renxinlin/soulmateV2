@@ -18,13 +18,16 @@ class FakeVadModel:
         self.values = list(values or [])
         self.calls = []
 
-    def generate(self, input=None, cache=None, is_final=False, chunk_size=None):
+    def generate(
+        self, input=None, cache=None, is_final=False, chunk_size=None, dynamic_silence=None
+    ):
         self.calls.append(
             {
                 "input_len": int(np.asarray(input).size),
                 "cache": None if cache is None else dict(cache),
                 "is_final": bool(is_final),
                 "chunk_size": chunk_size,
+                "dynamic_silence": dynamic_silence,
             }
         )
         value = self.values.pop(0) if self.values else []
@@ -50,6 +53,7 @@ def test_fsmn_vad_complete_event_and_chunk_latency() -> None:
     # 40 frames form two complete 20-frame chunks -> two model calls.
     assert len(model.calls) == 2
     assert model.calls[0]["chunk_size"] == 200
+    assert model.calls[0]["dynamic_silence"] is False
     assert model.calls[0]["input_len"] == 20 * FRAME
     assert model.calls[0]["is_final"] is False
     assert model.calls[1]["cache"] == {"call": 1}

@@ -98,3 +98,25 @@
 6. 测试与回归：`tests/test_local_models.py`（路径解析/缺失 fail-closed/WeSep reference bank/CAM++ 特征）、`tests/test_real_adapters.py` 两处默认本地行为适配、AEC 边界断言；`python3 -m pytest` → **97 passed, 4 skipped**（9.66 s）；`python3 scripts/simulate_demo.py` → 8 场景通过、23 事件。
 7. 文档与仓库：新增 `docs/07-local-models-and-verification.md`，更新 `README.md`、`docs/03`、`docs/04`、`docs/05`、`docs/06`；`pyproject.toml` `[real]` 补充真实依赖；`.gitignore` 增加 `models/`（2.15 GB 权重不提交，通过 `scripts/download_models.py` 复现）。
 8. 边界：本次为 CPU 本地真实权重 smoke 验证，GPU/真机精度、时延、显存、真机 AEC、声纹阈值校准、重叠场景全本地引擎与 8 小时稳定性仍 pending，见 `docs/06` 第 8 节与 `docs/07` 第 7 节。
+
+## P6 端到端场景延时验证与 D-08 修复（2026-12-24）
+
+1. 目标：在 4 核 CPU（无 GPU）用项目本地真实权重（FSMN-VAD、Nemotron-3-Diarization、CAM++ 声纹、WeSep TSE、MossFormer2 BSS、SenseVoice ASR）验证真实说话场景的端到端延时与路由效果，补齐“重叠/回声/多轮”在真实权重下的端到端覆盖。
+2. 新增 `scripts/e2e_latency_report.py`：6 个场景各自独立子进程（离线环境变量、独立 `VoiceInputEngine`、20 ms chunk 实时流式送入），记录每个事件的发出 chunk 末尾音频位置、VAD 端点偏差、`process_chunk` 墙钟耗时、异步等待、metrics、chunk 耗时分布与峰值 RSS，写出 `artifacts/e2e_latency_report.json`；支持 `--only <scenario>`。场景：`single_short`、`multi_turn`、`overlap_enrolled_tse`（两轮）、`overlap_unknown_bss_async`、`tts_echo_barge_in`、`silence_short_noise`。
+3. 首次运行暴露 D-08：
+   - 现象：`single_short` 端点音频延迟约 2.59 s，远超 1.5 s 门禁；
+   - 根因：FunASR 1.4.30 `inference()` 在未传 `dynamic_silence` 且未传 `max_end_silence_time` 时默认 `dynamic_silence=True`（短句使用 2 s 动态静音调度），与引擎 `end_silence_ms=500` 叠加；
+   - 修复：`src/rvi/backends/funasr_vad.py` 的 `_run_model` 显式传 `dynamic_silence=False`，保留模型 config 的固定 `max_end_silence_time=800 ms`；`tests/test_funasr_vad.py` fake model 增加参数记录并断言 `dynamic_silence is False`；
+   - 复验：同场景端点音频延迟由约 2.59 s 降至 1385 ms（-约 1.2 s），权重/config 未改动。
+4. 最终运行 `python3 scripts/e2e_latency_report.py`：**6/6 场景通过断言**（`passed=true`，共 7 个 `turn.final`、1 个 `barge_in.candidate`、1 个异步 `turn.revision`）：
+   - `single_short`：端点音频延迟 1385 ms，终结计算 3702 ms（含 ASR 首载），预计端到端 5086 ms；`raw/single_speaker`、`spk1`（conf=0.7659）、文本“也不容易，也是呃五出六进，也经历了很多。”（16.5 s / RSS 2896 MB）。
+   - `multi_turn`：第 1 轮冷 1385+3484=4869 ms；第 2 轮热 1078+477=**1555 ms**（ASR 热 477 ms），两轮均 `raw/spk1`（23.3 s / 2897 MB）。
+   - `overlap_enrolled_tse`：两轮均 `tse/overlap_tse_registry`（overlap 0.22/0.24、`tse_routes=2`、`tse_errors=0`）；第 1 轮冷 1485+12472=13956 ms，第 2 轮热 1470+5632=**7101 ms**（TSE+ASR 热），文本含目标说话人两段话（43.0 s / 3504 MB）。
+   - `overlap_unknown_bss_async`：主路 `raw_degraded/no_cue/degraded=true`，端点 1300 ms、终结 6065 ms（冷）；`turn.final` 后异步 BSS 41.7 s 完成，产出 2 段 `turn.revision(source=bss)`（`unknown_bss_1/2`），预计修订总延时 49.1 s；主链路未被阻塞（19.9 s 流式 / `wait_async` 39.4 s / RSS 3733 MB）。
+   - `tts_echo_barge_in`：`barge_in.candidate` 帧偏移 300 ms、发出 chunk 末尾 500 ms（投影 507 ms，超 300 ms 门禁）；`echo_suppressed_frames=22`，纯回声前缀无事件，近端 `raw/spk1`（conf=0.7342）1485+3500=4985 ms（18.4 s / 2902 MB）。
+   - `silence_short_noise`：2 s 静音 + 150 ms 语音 + 2.4 s 静音，0 `turn.final`、0 discarded、无 ASR/路由误触发（11.5 s / 1034 MB）。
+   - 聚合：turn 端点音频延迟 1078.1–1484.8 ms，预计端到端 1555.1–13956.3 ms；`main_rtf`（含冷加载）2.134–3.554，剔除 >500 ms 块后 0.445–0.837；chunk P50 0.10–0.17 ms、P95 129.56–177.95 ms（每 320 ms 同步 Nemotron diar 100+ ms）、max 7.37–12.47 s（VAD/diar/ASR/TSE 首次加载）。
+5. 结论与边界：真实权重下 TSE 注册 cue 路由、未知重叠异步 BSS 修订、TTS 回声打断、多轮与静音短噪声场景全部跑通；CPU 上延迟瓶颈为端点叠加（最低 1.08 s 音频段 + 0.48 s 热 ASR）、TSE 同步终结、BSS 异步慢与打断 500 ms，**均不满足/接近 `docs/06` 门禁，GPU/真机门禁仍 pending**。
+6. 回归：`python3 -m pytest` → **98 passed, 4 skipped in 10.00s**；`python3 -m compileall -q src scripts tests` 通过。
+7. 文档：新增 `docs/08-e2e-latency-and-scenarios.md`；同步 `README.md`、`docs/03`、`docs/04`、`docs/05`（本节）、`docs/06`、`docs/07`（含 D-08 与重叠场景覆盖说明）。
+

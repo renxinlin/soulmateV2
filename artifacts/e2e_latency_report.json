@@ -1,0 +1,1354 @@
+{
+  "generated_at": "2026-12-24T04:30:13.580044+00:00",
+  "verification_scope": "CPU 本地真实权重端到端说话场景实测（含冷启动、真实模型推理）；不代表 GPU/真机时延、准确率或发布门禁验收",
+  "latency_definitions": {
+    "endpoint_audio_latency_ms": "真实语音结束样本到 turn.final 发出所在 chunk 末尾的音频时间差；包含 FSMN-VAD 固定 800ms 结束确认、适配器一帧队列延迟、引擎 end_silence_ms=500 与 post_roll_ms=100",
+    "finalize_call_ms": "发出 turn.final 的那次 process_chunk 调用计算耗时（含 diar 尾块、TSE 路由、ASR）",
+    "projected_e2e_ms": "endpoint_audio_latency_ms + finalize_call_ms；假设 20ms 块按实时节奏喂入且主链路无积压（主链路是否跟得上见 main_rtf 与 chunk p95/max）",
+    "speech_started_audio_ms": "真实语音开始样本到 speech.started 发出所在 chunk 末尾的音频时间差",
+    "barge_in_audio_ms": "真实近端说话开始样本到 barge_in.candidate 发出所在 chunk 末尾的音频时间差",
+    "bss_revision_wait_after_final_ms": "turn.final 已发出后，后台 BSS 完成并发出 turn.revision 的墙钟等待",
+    "main_rtf": "process_chunk 累计计算时间 / 音频时长；CPU 上 >1 表示处理速度慢于实时",
+    "rtf_excluding_chunks_over_500ms": "剔除 >500ms 的块（模型首次加载/终结计算尖峰）后的累计计算时间 / 音频时长，仅用于观察稳定段主链路负载"
+  },
+  "environment": {
+    "python": "3.12.16",
+    "platform": "Linux-5.10.134-18.0.15.lifsea8.x86_64-x86_64-with-glibc2.35",
+    "processor": "x86_64",
+    "cpu_count": 4,
+    "versions": {
+      "torch": "2.16.0+cpu",
+      "torchaudio": "2.11.1+cpu",
+      "transformers": "5.27.1",
+      "funasr": "1.4.30",
+      "modelscope": "1.40.3",
+      "onnxruntime": "1.31.1",
+      "kaldi-native-fbank": "1.24.0",
+      "numpy": "2.5.4",
+      "soundfile": "0.14.0"
+    }
+  },
+  "offline_env": {
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "HF_DATASETS_OFFLINE": "1",
+    "HUGGINGFACE_HUB_OFFLINE": "1",
+    "TOKENIZERS_PARALLELISM": "false"
+  },
+  "engine_config": {
+    "sample_rate": 16000,
+    "frame_ms": 10,
+    "process_ms": 20,
+    "pre_roll_ms": 300,
+    "post_roll_ms": 100,
+    "end_silence_ms": 500,
+    "min_speech_ms": 200,
+    "max_utterance_ms": 12000,
+    "diar_chunk_ms": 320,
+    "diar_frame_ms": 10,
+    "diar_active_threshold": 0.5,
+    "max_speakers": 8,
+    "diar_history_s": 60,
+    "overlap_ratio_threshold": 0.15,
+    "min_overlap_ms": 160,
+    "tse_enabled": true,
+    "bss_enabled": true,
+    "bss_async": true,
+    "bss_queue_size": 8,
+    "bss_max_sources": 2,
+    "voiceprint_evidence_ms": 600,
+    "voiceprint_min_enroll_ms": 1500,
+    "identity_min_score": 0.7,
+    "identity_min_margin": 0.08,
+    "tse_use_enrolled_cue": true,
+    "voiceprint_min_rms": 0.0001,
+    "echo_tail_ms": 200,
+    "ring_seconds": 30,
+    "wake_words": [
+      "小伴"
+    ],
+    "backchannels": [
+      "嗯",
+      "嗯嗯",
+      "哦",
+      "啊",
+      "对",
+      "是的",
+      "好的",
+      "好",
+      "行",
+      "哈哈",
+      "ok",
+      "okay"
+    ],
+    "active_dialog_window_ms": 20000,
+    "require_wake_word_for_new_speaker": true
+  },
+  "scenarios_run": [
+    "single_short",
+    "multi_turn",
+    "overlap_enrolled_tse",
+    "overlap_unknown_bss_async",
+    "tts_echo_barge_in",
+    "silence_short_noise"
+  ],
+  "aggregate": {
+    "turn_count": 7,
+    "turn_endpoint_audio_latency_ms": {
+      "min": 1078.1,
+      "max": 1484.8
+    },
+    "turn_finalize_call_ms": {
+      "min": 477.0,
+      "max": 12471.5
+    },
+    "turn_projected_e2e_ms": {
+      "min": 1555.1,
+      "max": 13956.3
+    },
+    "barge_in_audio_ms": 500.0,
+    "barge_in_projected_ms": 507.4,
+    "main_rtf_max": 3.5543
+  },
+  "results": {
+    "single_short": {
+      "name": "single_short",
+      "status": "passed",
+      "elapsed_s": 17.48,
+      "peak_rss_mb": 2896.2,
+      "metrics": {
+        "audio_seconds": 6.12,
+        "chunks": 306,
+        "stream_wall_s": 16.52,
+        "wait_async_wall_s": 0.35,
+        "close_wall_s": 0.35,
+        "session_total_wall_s": 16.87,
+        "main_rtf": 2.6984,
+        "rtf_excluding_chunks_over_500ms": 0.6364,
+        "chunk_compute_ms": {
+          "p50": 0.1,
+          "p95": 149.05,
+          "mean": 53.98,
+          "max": 7442.99
+        },
+        "slowest_chunks": [
+          {
+            "index": 9,
+            "start_s": 0.18,
+            "end_s": 0.2,
+            "compute_ms": 7443.0,
+            "event_types": []
+          },
+          {
+            "index": 254,
+            "start_s": 5.08,
+            "end_s": 5.1,
+            "compute_ms": 3701.6,
+            "event_types": [
+              "turn.final"
+            ]
+          },
+          {
+            "index": 15,
+            "start_s": 0.3,
+            "end_s": 0.32,
+            "compute_ms": 1477.2,
+            "event_types": []
+          },
+          {
+            "index": 271,
+            "start_s": 5.42,
+            "end_s": 5.44,
+            "compute_ms": 352.4,
+            "event_types": []
+          },
+          {
+            "index": 175,
+            "start_s": 3.5,
+            "end_s": 3.52,
+            "compute_ms": 346.8,
+            "event_types": []
+          }
+        ],
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false,
+            "phase": "stream",
+            "chunk_index": 19,
+            "chunk_end_sample": 6400,
+            "call_ms": 7.84,
+            "wall_ms": 8929.74
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 72000,
+            "speech_start_sample": 3200,
+            "speech_end_sample": 70400,
+            "speaker_id": "spk1",
+            "overlap": false,
+            "source": "raw",
+            "text": "也不容易，也是呃五出六进，也经历了很多。",
+            "identity_confidence": 0.765906810760498,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.0,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [
+              "speech"
+            ],
+            "revision": 1,
+            "degraded": false,
+            "trigger_dialogue": false,
+            "floor_reason": "no_wake_word",
+            "route_reason": "single_speaker",
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "也不容易，也是呃五出六进，也经历了很多。",
+                "confidence": 0.765906810760498,
+                "source": "raw"
+              }
+            ],
+            "phase": "stream",
+            "chunk_index": 254,
+            "chunk_end_sample": 81600,
+            "call_ms": 3701.6,
+            "wall_ms": 15599.19
+          }
+        ],
+        "pipeline_metrics": {
+          "chunks_processed": 306,
+          "utterances_finalized": 1,
+          "utterances_discarded": 0,
+          "voiceprint_evidences": 6,
+          "identities_resolved": 1,
+          "identities_unknown": 0,
+          "overlap_utterances": 0,
+          "tse_routes": 0,
+          "tse_errors": 0,
+          "bss_deferred_jobs": 0,
+          "bss_revisions_emitted": 0,
+          "bss_failed_jobs": 0,
+          "echo_suppressed_frames": 0,
+          "barge_in_candidates": 0,
+          "asr_errors": 0,
+          "process_seconds": 16.51421755900151,
+          "max_chunk_seconds": 7.442959105
+        },
+        "speech_segments": [
+          {
+            "start_s": 0.0,
+            "end_s": 3.715
+          }
+        ],
+        "speech_started": {
+          "phase": "stream",
+          "emitted_during_stream": true,
+          "utterance_id": "utt_0001",
+          "true_speech_start_s": 0.0,
+          "emitted_chunk_end_s": 0.4,
+          "speech_started_audio_ms": 400.0,
+          "chunk_call_ms": 7.8,
+          "projected_e2e_ms": 407.8,
+          "tts_active": false
+        },
+        "turns": [
+          {
+            "utterance_id": "utt_0001",
+            "phase": "stream",
+            "emitted_during_stream": true,
+            "true_speech_start_s": 0.0,
+            "true_speech_end_s": 3.715,
+            "vad_speech_start_s": 0.2,
+            "vad_speech_end_s": 4.4,
+            "vad_end_error_ms": 684.8,
+            "end_sample_s": 4.5,
+            "emitted_chunk_end_s": 5.1,
+            "endpoint_audio_latency_ms": 1384.8,
+            "finalize_call_ms": 3701.6,
+            "projected_e2e_ms": 5086.3,
+            "speaker_id": "spk1",
+            "source": "raw",
+            "route_reason": "single_speaker",
+            "degraded": false,
+            "overlap": false,
+            "overlap_ratio": 0.0,
+            "identity_confidence": 0.7659,
+            "language": "zh",
+            "text": "也不容易，也是呃五出六进，也经历了很多。",
+            "revision": 1
+          }
+        ],
+        "result": {
+          "text": "也不容易，也是呃五出六进，也经历了很多。",
+          "speaker_id": "spk1",
+          "source": "raw",
+          "route_reason": "single_speaker",
+          "identity_confidence": 0.7659,
+          "overlap": false,
+          "degraded": false
+        }
+      },
+      "summary": "单说话人短句：语音结束→turn.final 音频延迟 1385ms + 终结计算 3702ms = 预计端到端 5086ms，speaker=spk1，main_rtf=2.698"
+    },
+    "multi_turn": {
+      "name": "multi_turn",
+      "status": "passed",
+      "elapsed_s": 24.38,
+      "peak_rss_mb": 2897.4,
+      "metrics": {
+        "audio_seconds": 13.04,
+        "chunks": 652,
+        "stream_wall_s": 23.25,
+        "wait_async_wall_s": 0.53,
+        "close_wall_s": 0.53,
+        "session_total_wall_s": 23.77,
+        "main_rtf": 1.7821,
+        "rtf_excluding_chunks_over_500ms": 0.8367,
+        "chunk_compute_ms": {
+          "p50": 0.14,
+          "p95": 168.44,
+          "mean": 35.65,
+          "max": 7382.24
+        },
+        "slowest_chunks": [
+          {
+            "index": 9,
+            "start_s": 0.18,
+            "end_s": 0.2,
+            "compute_ms": 7382.2,
+            "event_types": []
+          },
+          {
+            "index": 254,
+            "start_s": 5.08,
+            "end_s": 5.1,
+            "compute_ms": 3483.8,
+            "event_types": [
+              "turn.final"
+            ]
+          },
+          {
+            "index": 15,
+            "start_s": 0.3,
+            "end_s": 0.32,
+            "compute_ms": 1466.5,
+            "event_types": []
+          },
+          {
+            "index": 607,
+            "start_s": 12.14,
+            "end_s": 12.16,
+            "compute_ms": 496.2,
+            "event_types": []
+          },
+          {
+            "index": 584,
+            "start_s": 11.68,
+            "end_s": 11.7,
+            "compute_ms": 477.0,
+            "event_types": [
+              "turn.final"
+            ]
+          }
+        ],
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false,
+            "phase": "stream",
+            "chunk_index": 19,
+            "chunk_end_sample": 6400,
+            "call_ms": 19.05,
+            "wall_ms": 8869.18
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 72000,
+            "speech_start_sample": 3200,
+            "speech_end_sample": 70400,
+            "speaker_id": "spk1",
+            "overlap": false,
+            "source": "raw",
+            "text": "也不容易，也是呃五出六进，也经历了很多。",
+            "identity_confidence": 0.765906810760498,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.0,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [
+              "speech"
+            ],
+            "revision": 1,
+            "degraded": false,
+            "trigger_dialogue": false,
+            "floor_reason": "no_wake_word",
+            "route_reason": "single_speaker",
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "也不容易，也是呃五出六进，也经历了很多。",
+                "confidence": 0.765906810760498,
+                "source": "raw"
+              }
+            ],
+            "phase": "stream",
+            "chunk_index": 254,
+            "chunk_end_sample": 81600,
+            "call_ms": 3483.84,
+            "wall_ms": 15310.78
+          },
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0002",
+            "start_sample": 88000,
+            "tts_active": false,
+            "phase": "stream",
+            "chunk_index": 299,
+            "chunk_end_sample": 96000,
+            "call_ms": 6.47,
+            "wall_ms": 16381.61
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0002",
+            "start_sample": 88000,
+            "end_sample": 177600,
+            "speech_start_sample": 92800,
+            "speech_end_sample": 176000,
+            "speaker_id": "spk1",
+            "overlap": false,
+            "source": "raw",
+            "text": "🎼充满了营养的一个一个大的作品，使得我们能够也跟着成长。",
+            "identity_confidence": 0.765906810760498,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.0,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [
+              "bgm"
+            ],
+            "revision": 1,
+            "degraded": false,
+            "trigger_dialogue": false,
+            "floor_reason": "no_wake_word",
+            "route_reason": "single_speaker",
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "🎼充满了营养的一个一个大的作品，使得我们能够也跟着成长。",
+                "confidence": 0.765906810760498,
+                "source": "raw"
+              }
+            ],
+            "phase": "stream",
+            "chunk_index": 584,
+            "chunk_end_sample": 187200,
+            "call_ms": 477.04,
+            "wall_ms": 21992.9
+          }
+        ],
+        "pipeline_metrics": {
+          "chunks_processed": 652,
+          "utterances_finalized": 2,
+          "utterances_discarded": 0,
+          "voiceprint_evidences": 11,
+          "identities_resolved": 2,
+          "identities_unknown": 0,
+          "overlap_utterances": 0,
+          "tse_routes": 0,
+          "tse_errors": 0,
+          "bss_deferred_jobs": 0,
+          "bss_revisions_emitted": 0,
+          "bss_failed_jobs": 0,
+          "echo_suppressed_frames": 0,
+          "barge_in_candidates": 0,
+          "asr_errors": 0,
+          "process_seconds": 23.23817946200097,
+          "max_chunk_seconds": 7.382217006000019
+        },
+        "speech_segments": [
+          {
+            "start_s": 0.0,
+            "end_s": 3.715
+          },
+          {
+            "start_s": 5.715,
+            "end_s": 10.622
+          }
+        ],
+        "turns": [
+          {
+            "utterance_id": "utt_0001",
+            "phase": "stream",
+            "emitted_during_stream": true,
+            "true_speech_start_s": 0.0,
+            "true_speech_end_s": 3.715,
+            "vad_speech_start_s": 0.2,
+            "vad_speech_end_s": 4.4,
+            "vad_end_error_ms": 684.8,
+            "end_sample_s": 4.5,
+            "emitted_chunk_end_s": 5.1,
+            "endpoint_audio_latency_ms": 1384.8,
+            "finalize_call_ms": 3483.8,
+            "projected_e2e_ms": 4868.6,
+            "speaker_id": "spk1",
+            "source": "raw",
+            "route_reason": "single_speaker",
+            "degraded": false,
+            "overlap": false,
+            "overlap_ratio": 0.0,
+            "identity_confidence": 0.7659,
+            "language": "zh",
+            "text": "也不容易，也是呃五出六进，也经历了很多。",
+            "revision": 1
+          },
+          {
+            "utterance_id": "utt_0002",
+            "phase": "stream",
+            "emitted_during_stream": true,
+            "true_speech_start_s": 5.715,
+            "true_speech_end_s": 10.622,
+            "vad_speech_start_s": 5.8,
+            "vad_speech_end_s": 11.0,
+            "vad_end_error_ms": 378.1,
+            "end_sample_s": 11.1,
+            "emitted_chunk_end_s": 11.7,
+            "endpoint_audio_latency_ms": 1078.1,
+            "finalize_call_ms": 477.0,
+            "projected_e2e_ms": 1555.1,
+            "speaker_id": "spk1",
+            "source": "raw",
+            "route_reason": "single_speaker",
+            "degraded": false,
+            "overlap": false,
+            "overlap_ratio": 0.0,
+            "identity_confidence": 0.7659,
+            "language": "zh",
+            "text": "🎼充满了营养的一个一个大的作品，使得我们能够也跟着成长。",
+            "revision": 1
+          }
+        ],
+        "results": [
+          {
+            "text": "也不容易，也是呃五出六进，也经历了很多。",
+            "speaker_id": "spk1",
+            "source": "raw",
+            "identity_confidence": 0.7659
+          },
+          {
+            "text": "🎼充满了营养的一个一个大的作品，使得我们能够也跟着成长。",
+            "speaker_id": "spk1",
+            "source": "raw",
+            "identity_confidence": 0.7659
+          }
+        ]
+      },
+      "summary": "同一说话人两轮对话：共 2 个 turn.final；第二轮语音结束→turn.final 音频延迟 1078ms + 终结计算 477ms = 预计端到端 1555ms，main_rtf=1.782"
+    },
+    "overlap_enrolled_tse": {
+      "name": "overlap_enrolled_tse",
+      "status": "passed",
+      "elapsed_s": 44.31,
+      "peak_rss_mb": 3503.6,
+      "metrics": {
+        "audio_seconds": 17.24,
+        "chunks": 862,
+        "stream_wall_s": 43.04,
+        "wait_async_wall_s": 0.63,
+        "close_wall_s": 0.63,
+        "session_total_wall_s": 43.67,
+        "main_rtf": 2.4957,
+        "rtf_excluding_chunks_over_500ms": 0.7325,
+        "chunk_compute_ms": {
+          "p50": 0.14,
+          "p95": 177.95,
+          "mean": 49.92,
+          "max": 12471.55
+        },
+        "slowest_chunks": [
+          {
+            "index": 384,
+            "start_s": 7.68,
+            "end_s": 7.7,
+            "compute_ms": 12471.5,
+            "event_types": [
+              "turn.final"
+            ]
+          },
+          {
+            "index": 9,
+            "start_s": 0.18,
+            "end_s": 0.2,
+            "compute_ms": 7432.2,
+            "event_types": []
+          },
+          {
+            "index": 814,
+            "start_s": 16.28,
+            "end_s": 16.3,
+            "compute_ms": 5631.7,
+            "event_types": [
+              "turn.final"
+            ]
+          },
+          {
+            "index": 15,
+            "start_s": 0.3,
+            "end_s": 0.32,
+            "compute_ms": 1491.3,
+            "event_types": []
+          },
+          {
+            "index": 559,
+            "start_s": 11.18,
+            "end_s": 11.2,
+            "compute_ms": 612.4,
+            "event_types": []
+          }
+        ],
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false,
+            "phase": "stream",
+            "chunk_index": 19,
+            "chunk_end_sample": 6400,
+            "call_ms": 7.99,
+            "wall_ms": 8932.9
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 113600,
+            "speech_start_sample": 3200,
+            "speech_end_sample": 112000,
+            "speaker_id": "spk1",
+            "overlap": true,
+            "source": "tse",
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养。这个大的作品。",
+            "identity_confidence": 0.765906810760498,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.22058823529411764,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [
+              "bgm"
+            ],
+            "revision": 1,
+            "degraded": false,
+            "trigger_dialogue": false,
+            "floor_reason": "no_wake_word",
+            "route_reason": "overlap_tse_registry",
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养。这个大的作品。",
+                "confidence": 0.765906810760498,
+                "source": "tse"
+              }
+            ],
+            "phase": "stream",
+            "chunk_index": 384,
+            "chunk_end_sample": 123200,
+            "call_ms": 12471.55,
+            "wall_ms": 26942.05
+          },
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0002",
+            "start_sample": 136000,
+            "tts_active": false,
+            "phase": "stream",
+            "chunk_index": 449,
+            "chunk_end_sample": 144000,
+            "call_ms": 8.01,
+            "wall_ms": 27951.98
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0002",
+            "start_sample": 136000,
+            "end_sample": 251200,
+            "speech_start_sample": 140800,
+            "speech_end_sample": 249600,
+            "speaker_id": "spk1",
+            "overlap": true,
+            "source": "tse",
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养和一个大的作品。",
+            "identity_confidence": 0.7494198679924011,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.24411764705882352,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [
+              "bgm"
+            ],
+            "revision": 1,
+            "degraded": false,
+            "trigger_dialogue": false,
+            "floor_reason": "no_wake_word",
+            "route_reason": "overlap_tse_registry",
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养和一个大的作品。",
+                "confidence": 0.7494198679924011,
+                "source": "tse"
+              }
+            ],
+            "phase": "stream",
+            "chunk_index": 814,
+            "chunk_end_sample": 260800,
+            "call_ms": 5631.67,
+            "wall_ms": 41791.12
+          }
+        ],
+        "pipeline_metrics": {
+          "chunks_processed": 862,
+          "utterances_finalized": 2,
+          "utterances_discarded": 0,
+          "voiceprint_evidences": 12,
+          "identities_resolved": 2,
+          "identities_unknown": 0,
+          "overlap_utterances": 2,
+          "tse_routes": 2,
+          "tse_errors": 0,
+          "bss_deferred_jobs": 0,
+          "bss_revisions_emitted": 0,
+          "bss_failed_jobs": 0,
+          "echo_suppressed_frames": 0,
+          "barge_in_candidates": 0,
+          "asr_errors": 0,
+          "process_seconds": 43.0263947880012,
+          "max_chunk_seconds": 12.471533837999914
+        },
+        "speech_segments": [
+          {
+            "start_s": 0.0,
+            "end_s": 6.215
+          },
+          {
+            "start_s": 8.615,
+            "end_s": 14.831
+          }
+        ],
+        "overlap_audio_s": 2.5,
+        "turns": [
+          {
+            "utterance_id": "utt_0001",
+            "phase": "stream",
+            "emitted_during_stream": true,
+            "true_speech_start_s": 0.0,
+            "true_speech_end_s": 6.215,
+            "vad_speech_start_s": 0.2,
+            "vad_speech_end_s": 7.0,
+            "vad_end_error_ms": 784.8,
+            "end_sample_s": 7.1,
+            "emitted_chunk_end_s": 7.7,
+            "endpoint_audio_latency_ms": 1484.8,
+            "finalize_call_ms": 12471.5,
+            "projected_e2e_ms": 13956.3,
+            "speaker_id": "spk1",
+            "source": "tse",
+            "route_reason": "overlap_tse_registry",
+            "degraded": false,
+            "overlap": true,
+            "overlap_ratio": 0.2206,
+            "identity_confidence": 0.7659,
+            "language": "zh",
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养。这个大的作品。",
+            "revision": 1
+          },
+          {
+            "utterance_id": "utt_0002",
+            "phase": "stream",
+            "emitted_during_stream": true,
+            "true_speech_start_s": 8.615,
+            "true_speech_end_s": 14.831,
+            "vad_speech_start_s": 8.8,
+            "vad_speech_end_s": 15.6,
+            "vad_end_error_ms": 769.5,
+            "end_sample_s": 15.7,
+            "emitted_chunk_end_s": 16.3,
+            "endpoint_audio_latency_ms": 1469.5,
+            "finalize_call_ms": 5631.7,
+            "projected_e2e_ms": 7101.2,
+            "speaker_id": "spk1",
+            "source": "tse",
+            "route_reason": "overlap_tse_registry",
+            "degraded": false,
+            "overlap": true,
+            "overlap_ratio": 0.2441,
+            "identity_confidence": 0.7494,
+            "language": "zh",
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养和一个大的作品。",
+            "revision": 1
+          }
+        ],
+        "results": [
+          {
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养。这个大的作品。",
+            "speaker_id": "spk1",
+            "source": "tse",
+            "route_reason": "overlap_tse_registry",
+            "overlap_ratio": 0.2206,
+            "identity_confidence": 0.7659,
+            "degraded": false
+          },
+          {
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养和一个大的作品。",
+            "speaker_id": "spk1",
+            "source": "tse",
+            "route_reason": "overlap_tse_registry",
+            "overlap_ratio": 0.2441,
+            "identity_confidence": 0.7494,
+            "degraded": false
+          }
+        ]
+      },
+      "summary": "已注册目标重叠（TSE）两轮：第二轮（热）结束→turn.final 音频延迟 1470ms + 终结计算（TSE+ASR）5632ms = 预计端到端 7101ms，route=overlap_tse_registry，overlap_ratio=0.24"
+    },
+    "overlap_unknown_bss_async": {
+      "name": "overlap_unknown_bss_async",
+      "status": "passed",
+      "elapsed_s": 59.47,
+      "peak_rss_mb": 3733.0,
+      "metrics": {
+        "audio_seconds": 5.6,
+        "chunks": 280,
+        "stream_wall_s": 19.91,
+        "wait_async_wall_s": 39.4,
+        "close_wall_s": 0.17,
+        "session_total_wall_s": 59.3,
+        "main_rtf": 3.5543,
+        "rtf_excluding_chunks_over_500ms": 0.4448,
+        "chunk_compute_ms": {
+          "p50": 0.1,
+          "p95": 139.04,
+          "mean": 71.09,
+          "max": 7458.91
+        },
+        "slowest_chunks": [
+          {
+            "index": 9,
+            "start_s": 0.18,
+            "end_s": 0.2,
+            "compute_ms": 7458.9,
+            "event_types": []
+          },
+          {
+            "index": 224,
+            "start_s": 4.48,
+            "end_s": 4.5,
+            "compute_ms": 6064.5,
+            "event_types": [
+              "turn.final"
+            ]
+          },
+          {
+            "index": 15,
+            "start_s": 0.3,
+            "end_s": 0.32,
+            "compute_ms": 1461.3,
+            "event_types": []
+          },
+          {
+            "index": 271,
+            "start_s": 5.42,
+            "end_s": 5.44,
+            "compute_ms": 1205.3,
+            "event_types": []
+          },
+          {
+            "index": 255,
+            "start_s": 5.1,
+            "end_s": 5.12,
+            "compute_ms": 662.2,
+            "event_types": []
+          }
+        ],
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false,
+            "phase": "stream",
+            "chunk_index": 19,
+            "chunk_end_sample": 6400,
+            "call_ms": 10.18,
+            "wall_ms": 8931.86
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 62400,
+            "speech_start_sample": 3200,
+            "speech_end_sample": 60800,
+            "speaker_id": "unknown_1",
+            "overlap": true,
+            "source": "raw_degraded",
+            "text": "其实我觉得人是一个多重的。",
+            "identity_confidence": 0.0,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.7444444444444445,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [
+              "speech"
+            ],
+            "revision": 1,
+            "degraded": true,
+            "trigger_dialogue": false,
+            "floor_reason": "no_wake_word",
+            "route_reason": "no_cue",
+            "segments": [
+              {
+                "speaker_id": "unknown_1",
+                "text": "其实我觉得人是一个多重的。",
+                "confidence": 0.0,
+                "source": "raw_degraded"
+              }
+            ],
+            "phase": "stream",
+            "chunk_index": 224,
+            "chunk_end_sample": 72000,
+            "call_ms": 6064.46,
+            "wall_ms": 17399.5
+          },
+          {
+            "type": "turn.revision",
+            "utt_id": "utt_0001",
+            "revision": 2,
+            "revision_of": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 62400,
+            "text": "也不容易，也是呃五出六进已经。 其实我觉得人是一个多重的。",
+            "segments": [
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "也不容易，也是呃五出六进已经。",
+                "confidence": 0.0,
+                "source": "bss"
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "其实我觉得人是一个多重的。",
+                "confidence": 0.0,
+                "source": "bss"
+              }
+            ],
+            "source": "bss",
+            "overlap": true,
+            "trigger_dialogue": false,
+            "floor_reason": "revision_only",
+            "phase": "wait_async",
+            "chunk_index": null,
+            "chunk_end_sample": 89600,
+            "call_ms": 39228.49,
+            "wall_ms": 59136.73
+          }
+        ],
+        "pipeline_metrics": {
+          "chunks_processed": 280,
+          "utterances_finalized": 1,
+          "utterances_discarded": 0,
+          "voiceprint_evidences": 0,
+          "identities_resolved": 0,
+          "identities_unknown": 1,
+          "overlap_utterances": 1,
+          "tse_routes": 0,
+          "tse_errors": 0,
+          "bss_deferred_jobs": 1,
+          "bss_revisions_emitted": 1,
+          "bss_failed_jobs": 0,
+          "echo_suppressed_frames": 0,
+          "barge_in_candidates": 0,
+          "asr_errors": 0,
+          "process_seconds": 19.903914996998992,
+          "max_chunk_seconds": 7.458886626999856
+        },
+        "speech_segments": [
+          {
+            "start_s": 0.0,
+            "end_s": 3.2
+          }
+        ],
+        "turns": [
+          {
+            "utterance_id": "utt_0001",
+            "phase": "stream",
+            "emitted_during_stream": true,
+            "true_speech_start_s": 0.0,
+            "true_speech_end_s": 3.2,
+            "vad_speech_start_s": 0.2,
+            "vad_speech_end_s": 3.8,
+            "vad_end_error_ms": 600.0,
+            "end_sample_s": 3.9,
+            "emitted_chunk_end_s": 4.5,
+            "endpoint_audio_latency_ms": 1300.0,
+            "finalize_call_ms": 6064.5,
+            "projected_e2e_ms": 7364.5,
+            "speaker_id": "unknown_1",
+            "source": "raw_degraded",
+            "route_reason": "no_cue",
+            "degraded": true,
+            "overlap": true,
+            "overlap_ratio": 0.7444,
+            "identity_confidence": 0.0,
+            "language": "zh",
+            "text": "其实我觉得人是一个多重的。",
+            "revision": 1
+          }
+        ],
+        "result": {
+          "text": "其实我觉得人是一个多重的。",
+          "speaker_id": "unknown_1",
+          "source": "raw_degraded",
+          "route_reason": "no_cue",
+          "overlap_ratio": 0.7444,
+          "degraded": true
+        },
+        "bss_revision": {
+          "phase": "wait_async",
+          "revision": 2,
+          "source": "bss",
+          "segments": [
+            {
+              "speaker_id": "unknown_bss_1",
+              "text": "也不容易，也是呃五出六进已经。",
+              "confidence": 0.0,
+              "source": "bss"
+            },
+            {
+              "speaker_id": "unknown_bss_2",
+              "text": "其实我觉得人是一个多重的。",
+              "confidence": 0.0,
+              "source": "bss"
+            }
+          ],
+          "bss_revision_wait_after_final_ms": 41737.2,
+          "projected_bss_revision_ms": 49101.7
+        }
+      },
+      "summary": "未知说话人重叠（异步 BSS）：turn.final 音频延迟 1300ms + 终结算力 6064ms；turn.final 后等待 BSS 修正 41.7s，预计 BSS 修正总延时 49.1s，分源 2 段"
+    },
+    "tts_echo_barge_in": {
+      "name": "tts_echo_barge_in",
+      "status": "passed",
+      "elapsed_s": 19.37,
+      "peak_rss_mb": 2901.7,
+      "metrics": {
+        "audio_seconds": 8.62,
+        "chunks": 431,
+        "stream_wall_s": 18.4,
+        "wait_async_wall_s": 0.41,
+        "close_wall_s": 0.41,
+        "session_total_wall_s": 18.81,
+        "main_rtf": 2.134,
+        "rtf_excluding_chunks_over_500ms": 0.6387,
+        "chunk_compute_ms": {
+          "p50": 0.17,
+          "p95": 163.57,
+          "mean": 42.69,
+          "max": 7373.21
+        },
+        "slowest_chunks": [
+          {
+            "index": 9,
+            "start_s": 0.18,
+            "end_s": 0.2,
+            "compute_ms": 7373.2,
+            "event_types": []
+          },
+          {
+            "index": 384,
+            "start_s": 7.68,
+            "end_s": 7.7,
+            "compute_ms": 3500.2,
+            "event_types": [
+              "turn.final"
+            ]
+          },
+          {
+            "index": 15,
+            "start_s": 0.3,
+            "end_s": 0.32,
+            "compute_ms": 1466.0,
+            "event_types": []
+          },
+          {
+            "index": 319,
+            "start_s": 6.38,
+            "end_s": 6.4,
+            "compute_ms": 554.0,
+            "event_types": []
+          },
+          {
+            "index": 415,
+            "start_s": 8.3,
+            "end_s": 8.32,
+            "compute_ms": 377.3,
+            "event_types": []
+          }
+        ],
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 40000,
+            "tts_active": true,
+            "phase": "stream",
+            "chunk_index": 149,
+            "chunk_end_sample": 48000,
+            "call_ms": 7.42,
+            "wall_ms": 10180.85
+          },
+          {
+            "type": "barge_in.candidate",
+            "utt_id": "utt_0001",
+            "at_sample": 44800,
+            "tts_active": true,
+            "phase": "stream",
+            "chunk_index": 149,
+            "chunk_end_sample": 48000,
+            "call_ms": 7.42,
+            "wall_ms": 10180.85
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 40000,
+            "end_sample": 113600,
+            "speech_start_sample": 44800,
+            "speech_end_sample": 112000,
+            "speaker_id": "spk1",
+            "overlap": false,
+            "source": "raw",
+            "text": "也不容易，也是呃五出六进，也经历了很多。",
+            "identity_confidence": 0.7341971397399902,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.0,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [
+              "speech"
+            ],
+            "revision": 1,
+            "degraded": false,
+            "trigger_dialogue": false,
+            "floor_reason": "no_wake_word",
+            "route_reason": "single_speaker",
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "也不容易，也是呃五出六进，也经历了很多。",
+                "confidence": 0.7341971397399902,
+                "source": "raw"
+              }
+            ],
+            "phase": "stream",
+            "chunk_index": 384,
+            "chunk_end_sample": 123200,
+            "call_ms": 3500.18,
+            "wall_ms": 17800.79
+          }
+        ],
+        "pipeline_metrics": {
+          "chunks_processed": 431,
+          "utterances_finalized": 1,
+          "utterances_discarded": 0,
+          "voiceprint_evidences": 4,
+          "identities_resolved": 1,
+          "identities_unknown": 0,
+          "overlap_utterances": 0,
+          "tse_routes": 0,
+          "tse_errors": 0,
+          "bss_deferred_jobs": 0,
+          "bss_revisions_emitted": 0,
+          "bss_failed_jobs": 0,
+          "echo_suppressed_frames": 22,
+          "barge_in_candidates": 1,
+          "asr_errors": 0,
+          "process_seconds": 18.395094451999285,
+          "max_chunk_seconds": 7.373186766000117
+        },
+        "speech_segments": [
+          {
+            "start_s": 2.5,
+            "end_s": 6.215
+          }
+        ],
+        "tts_stop_s": 3.1,
+        "near_end_gain": 2.0,
+        "echo_coupling_gain": 0.5,
+        "barge_in": {
+          "phase": "stream",
+          "emitted_during_stream": true,
+          "utterance_id": "utt_0001",
+          "true_speech_start_s": 2.5,
+          "at_sample_s": 2.8,
+          "detected_at_offset_ms": 300.0,
+          "emitted_chunk_end_s": 3.0,
+          "barge_in_audio_ms": 500.0,
+          "chunk_call_ms": 7.4,
+          "projected_e2e_ms": 507.4,
+          "tts_active": true
+        },
+        "barge_in_count": 1,
+        "speech_started": {
+          "phase": "stream",
+          "emitted_during_stream": true,
+          "utterance_id": "utt_0001",
+          "true_speech_start_s": 2.5,
+          "emitted_chunk_end_s": 3.0,
+          "speech_started_audio_ms": 500.0,
+          "chunk_call_ms": 7.4,
+          "projected_e2e_ms": 507.4,
+          "tts_active": true
+        },
+        "turns": [
+          {
+            "utterance_id": "utt_0001",
+            "phase": "stream",
+            "emitted_during_stream": true,
+            "true_speech_start_s": 2.5,
+            "true_speech_end_s": 6.215,
+            "vad_speech_start_s": 2.8,
+            "vad_speech_end_s": 7.0,
+            "vad_end_error_ms": 784.8,
+            "end_sample_s": 7.1,
+            "emitted_chunk_end_s": 7.7,
+            "endpoint_audio_latency_ms": 1484.8,
+            "finalize_call_ms": 3500.2,
+            "projected_e2e_ms": 4984.9,
+            "speaker_id": "spk1",
+            "source": "raw",
+            "route_reason": "single_speaker",
+            "degraded": false,
+            "overlap": false,
+            "overlap_ratio": 0.0,
+            "identity_confidence": 0.7342,
+            "language": "zh",
+            "text": "也不容易，也是呃五出六进，也经历了很多。",
+            "revision": 1
+          }
+        ],
+        "result": {
+          "text": "也不容易，也是呃五出六进，也经历了很多。",
+          "speaker_id": "spk1",
+          "source": "raw",
+          "route_reason": "single_speaker",
+          "identity_confidence": 0.7342,
+          "degraded": false
+        }
+      },
+      "summary": "TTS 回声下近端打断：barge_in.candidate 音频延迟 500ms（投影 507ms）；turn.final 音频延迟 1485ms + 终结计算 3500ms = 预计端到端 4985ms"
+    },
+    "silence_short_noise": {
+      "name": "silence_short_noise",
+      "status": "passed",
+      "elapsed_s": 11.8,
+      "peak_rss_mb": 1034.0,
+      "metrics": {
+        "audio_seconds": 4.56,
+        "chunks": 228,
+        "stream_wall_s": 11.49,
+        "wait_async_wall_s": 0.17,
+        "close_wall_s": 0.17,
+        "session_total_wall_s": 11.66,
+        "main_rtf": 2.5199,
+        "rtf_excluding_chunks_over_500ms": 0.5374,
+        "chunk_compute_ms": {
+          "p50": 0.1,
+          "p95": 129.56,
+          "mean": 50.41,
+          "max": 7538.94
+        },
+        "slowest_chunks": [
+          {
+            "index": 9,
+            "start_s": 0.18,
+            "end_s": 0.2,
+            "compute_ms": 7538.9,
+            "event_types": []
+          },
+          {
+            "index": 15,
+            "start_s": 0.3,
+            "end_s": 0.32,
+            "compute_ms": 1503.3,
+            "event_types": []
+          },
+          {
+            "index": 223,
+            "start_s": 4.46,
+            "end_s": 4.48,
+            "compute_ms": 309.8,
+            "event_types": []
+          },
+          {
+            "index": 175,
+            "start_s": 3.5,
+            "end_s": 3.52,
+            "compute_ms": 302.4,
+            "event_types": []
+          },
+          {
+            "index": 127,
+            "start_s": 2.54,
+            "end_s": 2.56,
+            "compute_ms": 266.0,
+            "event_types": []
+          }
+        ],
+        "events": [],
+        "pipeline_metrics": {
+          "chunks_processed": 228,
+          "utterances_finalized": 0,
+          "utterances_discarded": 0,
+          "voiceprint_evidences": 0,
+          "identities_resolved": 0,
+          "identities_unknown": 0,
+          "overlap_utterances": 0,
+          "tse_routes": 0,
+          "tse_errors": 0,
+          "bss_deferred_jobs": 0,
+          "bss_revisions_emitted": 0,
+          "bss_failed_jobs": 0,
+          "echo_suppressed_frames": 0,
+          "barge_in_candidates": 0,
+          "asr_errors": 0,
+          "process_seconds": 11.490853349000872,
+          "max_chunk_seconds": 7.538920644999962
+        },
+        "speech_segments": [],
+        "burst_len_ms": 150,
+        "discarded": []
+      },
+      "summary": "2s 静音 + 150ms 短促语音 + 2.4s 静音：turn.final=0，utterance.discarded=0，无 ASR/路由误触发，main_rtf=2.520"
+    }
+  },
+  "passed": true
+}

@@ -2,7 +2,7 @@
 
 - 日期：2026-12-24
 - 范围：将全部模型型功能模块的权重下载到项目 `models/`，后端默认离线加载项目本地模型，并在当前环境完成真实权重 CPU 推理 smoke 验证。
-- 重要边界：本文结果均为 **CPU 本地模型 smoke 验证**（真实权重、真实推理、小样本），**不是** GPU/真机发布门禁验收；精度、P50/P95 时延、显存、真机 AEC、8 小时稳定性仍按 `docs/06` 第 8 节保持 pending，严禁以本文替代。
+- 重要边界：本文结果均为 **CPU 本地模型 smoke 验证**（真实权重、真实推理、小样本），**不是** GPU/真机发布门禁验收；精度、P50/P95 时延、显存、真机 AEC、8 小时稳定性仍按 `docs/06` 第 8 节保持 pending，严禁以本文替代。端到端说话场景延时验证（6 场景，真实权重）见 `docs/08-e2e-latency-and-scenarios.md` 与 `artifacts/e2e_latency_report.json`，同样只是 CPU 参考数据。
 
 ## 1. 结论摘要
 
@@ -109,11 +109,24 @@ python3 scripts/verify_local_models.py
 - `tests/test_local_models.py` 新增离线路径解析/缺失 fail-closed/WeSep runner 参考库/CAM++ 特征测试；`tests/test_real_adapters.py` 两处原“无模型即报错”假设改为显式不存在路径；AEC 测试补充完美抵消 ERLE 断言。
 - 全量 pytest：**97 passed, 4 skipped**（9.66 s）；`scripts/simulate_demo.py` 回归：8 场景全部通过，23 条事件。
 
+### 4.1 端到端场景延时验证（2026-12-24 增补）
+
+在 smoke 验证之外，新增 `scripts/e2e_latency_report.py` 用同一批本地真实权重对 6 个说话场景做端到端实测（子进程隔离、离线 env、20 ms chunk），结果 **6/6 通过**（`artifacts/e2e_latency_report.json`，详见 `docs/08`）：
+
+- 单人与多轮：预热后单说话人第 2 轮端点音频延迟 1078 ms + ASR 477 ms = **预计端到端 1555 ms**；冷启动首轮 4.87–5.09 s；
+- 已注册重叠 TSE：两轮均走 `tse/overlap_tse_registry`，热终结 5632 ms（预计端到端 7101 ms）；
+- 未知重叠异步 BSS：主路 `raw_degraded` + 2 段 `turn.revision`，BSS 修订在 `turn.final` 后 41.7 s 完成（主链路不阻塞）；
+- TTS 回声+近端打断：`barge_in.candidate` 500 ms，纯回声前缀无事件；
+- 静音+短噪声：0 `turn.final`、0 误触发。
+- 期间发现并修复 D-08（见第 5 节）；回归 `pytest` **98 passed, 4 skipped**（10.00 s）。
+- 边界：以上均为 4 核 CPU 短样例实测（每场景含冷加载），不满足/接近 `docs/06` 门禁，GPU/真机门禁仍 pending。
+
 ## 5. 缺陷与修复
 
 | 编号 | 现象 | 根因 | 处理 | 复验 |
 |---|---|---|---|---|
 | D-07 | `LoopbackAec` 对 `mic = 0.5 × ref` 完美回声返回 `erle_db=0.0` | 残差能量为 0 时走了 `else: erle_db=0.0` 分支 | 残差≈0 且输入能量有效时返回 `erle_cap_db` | 新增单测 + 验证脚本 AEC 项通过（40 dB） |
+| D-08 | 端到端验证：真实 FSMN-VAD 短句端点音频延迟约 2.59 s | FunASR 1.4.30 `inference()` 默认 `dynamic_silence=True`（短句 2 s 动态静音调度）叠加引擎 `end_silence_ms=500` | `FsmnVadBackend._run_model` 显式传 `dynamic_silence=False`，保留模型固定 `max_end_silence_time=800 ms`；fake 测试断言参数 | 同场景端点音频延迟降至 1385 ms（-约 1.2 s）；`pytest` 98 passed, 4 skipped；端到端 6/6 场景通过（`docs/08`） |
 
 ## 6. 验证脚本与产物
 
@@ -125,9 +138,12 @@ python3 scripts/verify_local_models.py
 python3 scripts/download_models.py --verify
 python3 scripts/verify_local_models.py
 python3 scripts/verify_local_models.py --only bss
+python3 scripts/e2e_latency_report.py
 python3 -m pytest
 python3 scripts/simulate_demo.py
 ```
+
+- 端到端场景验证产物：`artifacts/e2e_latency_report.json`（6 场景、路由/文本/延时/计算负载/峰值 RSS；详见 `docs/08`）。
 
 ## 7. 与发布门禁的边界（仍然 pending）
 
@@ -136,6 +152,6 @@ python3 scripts/simulate_demo.py
 1. GPU/目标硬件的精度、时延 P50/P95、显存与吞吐（含 Nemotron BF16、SenseVoice GPU、TSE/BSS GPU、ASR 并发）；
 2. 真机 AEC 的 ERLE/双讲/时钟对齐/误打断率（当前 `LoopbackAec` 仅为宿主 DSP 语义参考实现）；
 3. 声纹阈值校准：本次同人 0.667 低于默认 0.70，需真机/领域数据重新标定 `identity_min_score` / `identity_min_margin` 并验证 FAR/FRR/EER；
-4. 完整重叠场景的全本地引擎路径（本次引擎 smoke 为单说话人；TSE/BSS 已分别用本地权重直接验证，但其在真实 diar 驱动的引擎重叠路由与异步修订链路仍需在 GPU/真机回归）；
+4. 完整重叠场景的全本地引擎路径：已在 CPU 上用真实权重跑通端到端场景（TSE 注册 cue 两轮、未知重叠 RAW_DEGRADED + 异步 BSS 两段修订，`docs/08`），但结果仅覆盖 4 核 CPU 短样例，且 TSE 热终结 5632 ms、BSS 异步 41.7 s 远超门禁；目标 GPU/真机的精度、重叠率阈值与 P95 时延仍需回归；
 5. WeSep 非官方 ONNX 权重的许可证复核与模型来源确认；MossFormer2 权重/代码许可证随 ClearerVoice-Studio 复核；
 6. 8 小时稳定性、内存增长、BSS 队列背压与故障注入。

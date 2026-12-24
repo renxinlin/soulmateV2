@@ -76,7 +76,18 @@
 - [x] M7-7 文档留档 `docs/07-local-models-and-verification.md`，同步 `README`、`docs/06`、`docs/03`、`docs/05`
 - [!] M7-8 本地模型 GPU/真机发布门禁与声纹阈值校准——仍按 M6-7 / `docs/06` 第 8 节 pending
 
+## M8 端到端场景延时验证（2026-12-24，CPU 真实权重）
+
+- [x] M8-1 新增 `scripts/e2e_latency_report.py`：6 个说话场景子进程隔离 + 离线 env + 20 ms chunk，输出延时/路由/文本/计算负载/峰值 RSS
+- [x] M8-2 端到端实测 6/6 场景通过：单人短句、同人两轮、已注册目标重叠 TSE、未知重叠 RAW_DEGRADED + 异步 BSS、TTS 回声近端打断、静音短噪声（`artifacts/e2e_latency_report.json`）
+- [x] M8-3 记录各场景端到端延时：端点音频延迟 1078–1485 ms；热单说话人预计端到端 1555 ms；TSE 热 7101 ms；BSS 修订总延时 49.1 s；打断 500 ms
+- [x] M8-4 修复 D-08（`FsmnVadBackend` 显式 `dynamic_silence=False`），端点音频延迟约 2.59 s → 1385 ms；补测试断言
+- [x] M8-5 报告留档 `docs/08-e2e-latency-and-scenarios.md`；同步 `README`、`docs/03`～`07`
+- [x] M8-6 回归：`pytest` 98 passed, 4 skipped；`compileall` 通过
+- [!] M8-7 GPU/真机端到端延时复测与发布门禁（端点 ≤1.5 s、打断 ≤300 ms、BSS ≤3 s、8 小时稳定性）——**待目标硬件，未完成**
+
 ## 当前结论
 
-- 仿真/合约与本地真实权重 CPU smoke：M0～M7 已完成，`pytest` 97 passed, 4 skipped；本地模型 8/8 smoke 通过；demo/benchmark 通过。
-- 真实模型部署：**未通过 GPU/真机发布门禁**，按 `docs/06` 第 11 节清单在 GPU/真机环境逐项验收后方可发布；CPU smoke 不能替代。
+- 仿真/合约、本地真实权重 CPU smoke（8/8）与端到端场景验证（6/6）：M0～M8 已完成，`pytest` 98 passed, 4 skipped；demo/benchmark 通过。
+- CPU 端到端参考数据：端点音频延迟 1078–1485 ms、热单说话人 1555 ms、TSE 热 7101 ms、BSS 异步 49.1 s、打断 500 ms，均不构成 GPU/真机门禁通过。
+- 真实模型部署：**未通过 GPU/真机发布门禁**，按 `docs/06` 第 11 节清单在 GPU/真机环境逐项验收后方可发布；CPU smoke/实测不能替代。

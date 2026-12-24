@@ -149,6 +149,12 @@ class FsmnVadBackend:
             cache=self._cache,
             is_final=is_final,
             chunk_size=self.chunk_ms,
+            # FunASR 1.4.x defaults dynamic_silence=True with a 2 s endpoint
+            # schedule for short utterances, which stacks on top of the
+            # engine's own end_silence_ms and inflates endpoint latency to
+            # ~2.6 s.  Disable it and let the model config's fixed
+            # max_end_silence_time (800 ms) plus engine endpointing decide.
+            dynamic_silence=False,
         )
         first = result
         if isinstance(result, (list, tuple)):

@@ -1,8 +1,8 @@
 # 真实模型接入与部署说明
 
-- 版本：v1.1（2026-12-24）
+- 版本：v1.2（2026-12-24）
 - 适用范围：将 `src/rvi` 的无模型编排引擎接入真实 FSMN-VAD / Nemotron-3-Diarization / WeSep Online BSRNN / MossFormer2 / SenseVoiceSmall / 声纹 ONNX / 真机 AEC 时的集成方式、线程模型、资源约束与发布门禁。
-- 重要声明：2026-12-24 已将全部模型权重下载到项目 `models/`，所有模型后端默认离线加载项目本地权重，并在当前 4 核 CPU 环境完成真实权重推理 smoke 验证（详见 `docs/07-local-models-and-verification.md` 与 `artifacts/local_models_verification.json`）。该验证仅覆盖 CPU 小样本 smoke，**不代表 GPU/真机精度、时延、显存与发布门禁验收**；`docs/06` 第 8 节门禁仍为 pending，严禁以 CPU smoke 或仿真结果替代。
+- 重要声明：2026-12-24 已将全部模型权重下载到项目 `models/`，所有模型后端默认离线加载项目本地权重，并在当前 4 核 CPU 环境完成真实权重推理 smoke 验证（详见 `docs/07-local-models-and-verification.md` 与 `artifacts/local_models_verification.json`）以及端到端说话场景延时验证（6/6 场景通过，详见 `docs/08-e2e-latency-and-scenarios.md` 与 `artifacts/e2e_latency_report.json`）。上述验证仅覆盖 CPU 短样例，**不代表 GPU/真机精度、时延、显存与发布门禁验收**；`docs/06` 第 8 节门禁仍为 pending，严禁以 CPU 实测、smoke 或仿真结果替代。
 - 离线加载约定：权重目录由 `rvi.models` 统一解析，默认 `<project>/models`，可用 `RVI_MODELS_DIR` 覆盖；缺失时后端抛出 `BackendUnavailableError` 并提示运行 `python3 scripts/download_models.py`，不自动联网下载。适配器合约测试（`tests/test_real_adapters.py` 等）仍使用注入 fake model/processor/session，不冒充真实推理。
 
 ## 1. 模块与真实后端映射
@@ -65,11 +65,12 @@ vad = FsmnVadBackend(          # 默认从 <project>/models/vad/fsmn-vad 加载
 
 契约要点（已由 fake model 测试覆盖）：
 
-- 适配器按 20 帧（200 ms）累积后调用 `model.generate(input=audio, cache=cache, is_final=..., chunk_size=200)`，解析 `[[beg,end]] / [[beg,-1]] / [[-1,end]] / []` 四类毫秒事件并转换为 10 ms `VadFrame` 队列。
-- 由于 200 ms 分块，VAD 标签存在固定约 200 ms 出队延迟；端点状态机使用采样点时间轴对齐，不受墙钟影响。端到端时延门禁必须包含该延迟。
+- 适配器按 20 帧（200 ms）累积后调用 `model.generate(input=audio, cache=cache, is_final=..., chunk_size=200, dynamic_silence=False)`，解析 `[[beg,end]] / [[beg,-1]] / [[-1,end]] / []` 四类毫秒事件并转换为 10 ms `VadFrame` 队列。
+- 显式 `dynamic_silence=False`（D-08，2026-12-24）：FunASR 1.4.30 `inference()` 在未传 `max_end_silence_time` 时默认 `dynamic_silence=True`（短句 2 s 动态静音调度），与引擎 `end_silence_ms=500` 叠加会使短句端点音频延迟达到约 2.6 s；显式关闭后使用模型 config 固定 `max_end_silence_time=800 ms`，同场景端点音频延迟约 1.38 s。修改阈值/config 前必须重测端到端端点延迟。
+- 由于 200 ms 分块，VAD 标签存在固定约 200 ms 出队延迟；端点状态机使用采样点时间轴对齐，不受墙钟影响。端到端时延门禁必须包含该延迟，且需计入 VAD 固定结束静音窗、引擎 `end_silence_ms` 与 `post_roll_ms` 的叠加（CPU 实测构成见 `docs/08` 第 5.1 节）。
 - `flush()`：若有未满 200 ms 的尾部音频，携带 `is_final=True` 调用模型并结算；若恰好整除且已处理过音频，会以空输入再调用一次 `is_final=True` 关闭模型内部尾部事件；再次 `flush()` 返回空。
 - 适配器把 `funasr` 缺失/加载失败转为 `BackendUnavailableError`；无 GPU 时可在 CPU 运行，不占用显存。
-- 模型首次 `process_frame` 到第 20 帧时才懒加载，预热需送入至少 200 ms 静音（建议 1 s）。
+- 模型首次 `process_frame` 到第 20 帧时才懒加载（CPU 实测首次加载约 7.4 s），预热需送入至少 200 ms 静音（建议 1 s）。
 
 ## 4. Diarization：NVIDIA Nemotron-3-Diarization
 
@@ -209,8 +210,8 @@ asr = SenseVoiceAsrBackend(          # 默认从 <project>/models/asr/sensevoice
 | SenseVoice | 情感/事件标签解析同步到真实输出 | 抽样人工核对一致率 ≥ 95% | pending |
 | 真机 AEC | 单讲 ERLE / 双讲近端语音失真 | ERLE ≥ 20 dB；双讲语音可懂度主观通过 | pending 真机 |
 | 真机 AEC | 近端打断召回 / 误打断率 | 召回 ≥ 95%；误打断 ≤ 5% | pending 真机 |
-| 端到端 | 用户停止说话 → `turn.final` P95 | ≤ 1.5 s（含 500 ms 端点静音、100 ms post-roll、diar 与 ASR） | pending |
-| 端到端 | 近端打断 → `barge_in.candidate` P95 | ≤ 300 ms（含 VAD 200 ms 分块延迟） | pending |
+| 端到端 | 用户停止说话 → `turn.final` P95 | ≤ 1.5 s（含 500 ms 端点静音、100 ms post-roll、diar 与 ASR） | pending（CPU 参考见 `docs/08`：预热单说话人 1.555 s，冷启动/TSE/BSS 更高，不构成通过） |
+| 端到端 | 近端打断 → `barge_in.candidate` P95 | ≤ 300 ms（含 VAD 200 ms 分块延迟） | pending（CPU 参考见 `docs/08`：500 ms，超阈值，需真机/优化） |
 | 端到端 | 8 小时连续运行稳定性 | 无崩溃；内存增长 ≤ 5%；`bss_dropped_jobs` 占比 < 0.5% | pending |
 | 隐私 | 声纹文件权限 / 加密 / 删除 | 0600 + 生产加密 + 删除验证通过 | 部分本环境已验证，加密待接入 |
 
@@ -218,6 +219,7 @@ asr = SenseVoiceAsrBackend(          # 默认从 <project>/models/asr/sensevoice
 
 - GPU 型号、驱动、CUDA、torch/transformers/funasr 版本与模型权重哈希；
 - 各模型冷启动加载时间、预热后单次与 P50/P95 延迟、显存峰值；
+- CPU 参考记录（2026-12-24，不替代上述目标硬件记录）：`docs/08-e2e-latency-and-scenarios.md` 与 `artifacts/e2e_latency_report.json`（4 CPU 无 GPU；端点音频延迟 1078–1485 ms、热 ASR 477 ms、TSE 热终结 5632 ms、BSS 异步 41.7 s、打断 500 ms、峰值 RSS 3.7 GB；各场景子进程冷启动）；
 - 真实录制数据集的采样条件（近场/远场、混响、噪声、重叠比例）与标注规范；
 - 声纹阈值（`identity_min_score`、`identity_min_margin`）与重叠/端点参数的真机校准记录；
 - 失败注入测试：TSE 异常、ASR 超时、BSS 队列满、AEC 丢失参考、diar 超时；
@@ -272,6 +274,7 @@ for event in events:
 ## 11. 发布前检查清单
 
 - [x] 项目本地 `models/` 权重离线加载与 SHA-256 校验（CPU；`models/MANIFEST.json`、`scripts/verify_local_models.py`，见 `docs/07`）
+- [x] CPU 真实权重端到端场景延时与路由验证（6/6 场景，`scripts/e2e_latency_report.py`，见 `docs/08`；仅参考数据，不替代 GPU/真机门禁）
 - [ ] 目标 GPU 上重新验证离线加载全部真实模型并记录 GPU 显存/时延/精度；
 - [ ] 完成 8.1 节全部门禁并填入实测结果（模型版本、数据集、硬件、P50/P95）；
 - [ ] 完成 ASR 线程安全方案（独立实例/锁/进程）与压测；

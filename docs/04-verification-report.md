@@ -1,9 +1,9 @@
 # 验证报告（Verification Report）
 
-- 日期：2026-12-21（2026-12-24 增补本地模型 CPU smoke 验证）
+- 日期：2026-12-21（2026-12-24 增补本地模型 CPU smoke 验证与端到端说话场景延时验证）
 - 验证对象：`robot_voice_input` v0.1.0（`src/rvi`、`scripts/`、`tests/`、`docs/`）
 
-> 2026-12-24 增补：全部模型权重已下载到项目 `models/`（2.15 GB / 31 文件），模型后端默认离线加载本地权重，并在当前 4 核 CPU 环境完成真实权重 smoke 验证（8/8 通过，`artifacts/local_models_verification.json`，详见 `docs/07-local-models-and-verification.md`）；`pytest` 现为 97 passed, 4 skipped。本文件第 1～8 节保留 2026-12-21 仿真/合约验证记录；其中“未安装 torch/funasr/transformers、未下载任何真实模型权重”的描述已被 2026-12-24 环境更新取代，但 **真实模型 GPU/真机精度、时延、显存、真机 AEC 与发布门禁仍为 pending**，CPU smoke 不构成发布批准。
+> 2026-12-24 增补：全部模型权重已下载到项目 `models/`（2.15 GB / 31 文件），模型后端默认离线加载本地权重，并在当前 4 核 CPU 环境完成真实权重 smoke 验证（8/8 通过，`artifacts/local_models_verification.json`，详见 `docs/07-local-models-and-verification.md`）；`pytest` 现为 98 passed, 4 skipped。随后用同一批本地真实权重完成端到端说话场景延时验证（6/6 场景通过，`artifacts/e2e_latency_report.json`，详见 `docs/08-e2e-latency-and-scenarios.md`）并修复缺陷 D-08（FunASR 动态静音默认值导致端点延迟叠加）。本文件第 1～8 节保留 2026-12-21 仿真/合约验证记录；其中“未安装 torch/funasr/transformers、未下载任何真实模型权重”的描述已被 2026-12-24 环境更新取代，但 **真实模型 GPU/真机精度、时延、显存、真机 AEC 与发布门禁仍为 pending**，CPU smoke 与 CPU 端到端实测均不构成发布批准。
 - 环境（2026-12-21 时点，2026-12-24 已增补真实依赖与本地权重，见顶部增补）：Linux x86_64，Python 3.12.16，4 vCPU，8.32 GB RAM，**无 GPU**；已安装 numpy / scipy / onnxruntime / pytest 9.2.0 / coverage 7.18.0；**未安装** torch、torchaudio、funasr、transformers、nemo、wesep、wespeaker；未下载任何真实模型权重（见 `artifacts/env_probe.json`）。
 - 验证结论：
   1. **本环境可验证范围：通过。** 编排状态机、路由、降级、打断、半双工、异步 BSS 修订、真实适配器合约（fake model/processor/session）、持久化与事件契约全部通过自动化测试（95 passed）、仿真 demo（8 场景 / 23 事件）与 benchmark（仿真 main RTF ≤ 0.0165）。
@@ -19,7 +19,9 @@
 | 系统级 demo | `scripts/simulate_demo.py` | 生成 `artifacts/demo_events.jsonl` 与 `artifacts/demo_summary.json`，脚本内置断言 |
 | 基准 | `scripts/benchmark_stream.py` | 5 个场景 × 3 次重复，输出 `artifacts/benchmark.json`；仅代表无 GPU 仿真后端 |
 | 覆盖率 | `coverage run --source=src/rvi -m pytest` | 输出 `artifacts/coverage.txt` |
-| 真实模型门禁 | 未执行 | 无 GPU/依赖/权重；门槛见 `docs/06` 第 8 节 |
+| 本地模型真实权重（CPU） | `scripts/verify_local_models.py` | 8 项 smoke 验证，子进程隔离 + 离线 env，输出 `artifacts/local_models_verification.json` |
+| 端到端说话场景（CPU 真实权重） | `scripts/e2e_latency_report.py` | 6 个说话场景实测端到端延时/路由/文本/计算负载，输出 `artifacts/e2e_latency_report.json`；仅 CPU 参考，不代表 GPU/真机 |
+| 真实模型门禁 | 未执行 | 无 GPU/真机；门槛见 `docs/06` 第 8 节 |
 
 明确声明：仿真后端（`LoopbackAec`、`EnergyVadBackend`、`Spectral*`、`Scripted*`）只验证**编排与契约**，其分类/分离/识别分数不代表真实模型精度。
 
@@ -33,6 +35,8 @@
 | 修复后重新运行 | **95 passed in 1.51s** | 全部通过 |
 | 再次运行（确定性） | **95 passed in 1.46s** | 连续两次结果一致；仿真无随机源 |
 | 覆盖率运行 | 95 passed；语句覆盖率 **95%**（2470 stmts / 132 miss） | `artifacts/coverage.txt` |
+| 2026-12-24 本地模型/真实适配器回归 | **97 passed, 4 skipped** | 新增 `test_local_models.py`、离线路径与 D-07 断言（`docs/05` P5） |
+| 2026-12-24 D-08 修复后全量回归 | **98 passed, 4 skipped in 10.00s** | `FsmnVadBackend` 显式 `dynamic_silence=False` 及断言（`docs/05` P6）；`compileall` 通过 |
 
 测试文件与用例分布：
 
@@ -144,6 +148,7 @@
 | D-05 | 首次 pytest | SenseVoice 重复语言/情感标签进入 `events` | 解析分支仅首个标签匹配，后续落入通用事件分支 | 重复语言/情感标签统一忽略 | 解析测试通过 |
 | D-06 | 首次 pytest | ScriptedAsr 声纹匹配条目被泛化条目压过 | 仅按时间重叠排序 | 优先级改为“声纹匹配 > 泛化”，再按重叠降序；修正测试切片 | 契约与集成通过 |
 | D-07 | 本地模型验证 | `LoopbackAec` 完美抵消时 `erle_db=0.0` | 残差能量≈0 分支直接返回 0 | 残差≈0 且输入有效时返回 ERLE 上限（40 dB） | 单测与本地验证 AEC 通过 |
+| D-08 | 端到端场景验证（CPU 真实权重） | 真实 FSMN-VAD 端点音频延迟约 2.59 s（远超 1.5 s 门禁） | FunASR 1.4.30 `inference()` 默认 `dynamic_silence=True`（短句 2 s 动态静音窗）叠加引擎 `end_silence_ms=500` | `FsmnVadBackend._run_model` 显式传 `dynamic_silence=False`，保留模型固定 `max_end_silence_time=800 ms`；fake 测试断言该参数 | 同场景端点音频延迟降至 1385 ms（-约 1.2 s）；`pytest` 98 passed, 4 skipped；场景断言 6/6 通过 |
 
 完整首轮失败清单与处理见 `docs/05-process-log.md` P1/P2。
 
@@ -160,8 +165,9 @@
 ## 8. 验证结论与发布建议
 
 - **本环境（无 GPU 仿真/合约）验证通过**：功能编排、路由、降级、回声/打断、异步修订、持久化、可观测性与事件契约均有自动化测试与 demo/benchmark 证据。
+- **CPU 本地真实权重验证**：smoke 8/8 通过（`docs/07`）；端到端 6 场景 6/6 通过（`docs/08`），暴露的 CPU 延迟瓶颈为：端点音频延迟 1078–1485 ms、预热后单说话人预计端到端 1555 ms、TSE 热终结 5632 ms、BSS 异步 41.7 s、打断 500 ms；均已如实记录，不视为通过 GPU/真机门禁。
 - **不建议直接发布**：在完成 `docs/06` 第 8 节 GPU/真机门禁（真实模型精度/时延/显存、真机 AEC、声纹阈值、8 小时稳定性、ASR 并发方案）并留存实测记录前，NFR-05 保持阻断。
-- 下一步：在目标 GPU 与真机环境按 `docs/06` 第 11 节清单逐项验收，将实测数据回填本报告第 5 节与第 4 节对应行。
+- 下一步：在目标 GPU 与真机环境按 `docs/06` 第 11 节清单逐项验收，将实测数据回填本报告第 5 节与第 4 节对应行；可用 `scripts/e2e_latency_report.py` 在目标设备重测场景 P50/P95。
 
 ## 9. 交付物索引
 
@@ -172,10 +178,12 @@
 - 过程留档：`docs/05-process-log.md`
 - 真实模型集成与部署：`docs/06-model-integration-and-deployment.md`
 - 本地模型下载与 CPU 真实推理验证：`docs/07-local-models-and-verification.md`
+- 端到端场景延时与效果（CPU 真实权重）：`docs/08-e2e-latency-and-scenarios.md`
 - 环境探测：`artifacts/env_probe.json`
 - 覆盖率：`artifacts/coverage.txt`
 - Demo 事件与汇总：`artifacts/demo_events.jsonl`、`artifacts/demo_summary.json`
 - 基准：`artifacts/benchmark.json`
 - 本地模型验证：`artifacts/local_models_verification.json`
-- 脚本：`scripts/probe_env.py`、`scripts/simulate_demo.py`、`scripts/benchmark_stream.py`、`scripts/download_models.py`、`scripts/verify_local_models.py`
+- 端到端场景延时验证：`artifacts/e2e_latency_report.json`
+- 脚本：`scripts/probe_env.py`、`scripts/simulate_demo.py`、`scripts/benchmark_stream.py`、`scripts/download_models.py`、`scripts/verify_local_models.py`、`scripts/e2e_latency_report.py`
 - 源码与测试：`src/rvi/`、`tests/`
