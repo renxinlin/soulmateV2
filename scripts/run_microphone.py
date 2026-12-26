@@ -13,7 +13,9 @@ This script is a minimal host adapter for manual/real-device use:
   must provide an aligned ``ref`` chunk and ``tts_active=True`` to
   ``engine.process_chunk`` (see docs/06 section 2/9),
 * speaker identity and TSE target cues require prior voiceprint enrollment /
-  ``register_speaker_reference`` (see docs/06 section 5/6),
+  ``register_speaker_reference`` (run ``scripts/enroll_speaker.py`` or pass
+  ``--registry`` to load an existing registry; reference WAVs are loaded from
+  ``<registry dir>/voiceprint_refs``),
 * on CPU-only hosts the model chain cannot keep up with real time (Nemotron
   diarization alone takes 100+ ms per 320 ms chunk); use a GPU for live input
   and preheat ASR/TSE/BSS before relying on latency numbers.
@@ -24,12 +26,15 @@ Usage::
     python3 scripts/run_microphone.py --input-device 0
     python3 scripts/run_microphone.py --input-device 0 --duration 10
     python3 scripts/run_microphone.py --device cuda:0 --device-map cuda:0
+    python3 scripts/run_microphone.py --registry artifacts/voiceprints.json
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 import queue
 import sys
 import time
@@ -44,7 +49,48 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from rvi.config import EngineConfig  # noqa: E402
-from rvi.local_runtime import build_local_engine  # noqa: E402
+from rvi.core.registry import VoiceprintRegistry  # noqa: E402
+from rvi.local_runtime import (  # noqa: E402
+    build_local_backends,
+    build_local_engine,
+    register_speaker_reference,
+)
+
+DEFAULT_REGISTRY = ROOT / "artifacts" / "voiceprints.json"
+
+
+def _default_registry_path() -> Path:
+    return Path(
+        os.environ.get("RVI_VOICEPRINT_REGISTRY", str(DEFAULT_REGISTRY))
+    ).expanduser()
+
+
+def _safe_name(speaker_id: str) -> str:
+    cleaned = "".join(
+        ch if (ch.isalnum() or ch in "-_.") else "_" for ch in speaker_id.strip()
+    )
+    return cleaned or "speaker"
+
+
+def _load_wav(path: Path, target_sr: int) -> np.ndarray:
+    import soundfile as sf  # type: ignore
+
+    audio, sample_rate = sf.read(str(path), dtype="float32", always_2d=False)
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.ndim == 2:
+        arr = arr.mean(axis=1).astype(np.float32)
+    if arr.ndim != 1 or arr.size == 0:
+        raise ValueError(f"invalid reference audio shape {arr.shape}")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("reference audio contains non-finite samples")
+    if int(sample_rate) != target_sr:
+        from scipy.signal import resample_poly  # type: ignore
+
+        g = math.gcd(int(sample_rate), int(target_sr))
+        arr = resample_poly(
+            arr, int(target_sr) // g, int(sample_rate) // g
+        ).astype(np.float32)
+    return np.ascontiguousarray(arr, dtype=np.float32)
 
 
 def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -87,6 +133,19 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         default=5.0,
         help="停止时等待在途异步 BSS 修订的秒数（默认 5）",
     )
+    parser.add_argument(
+        "--registry",
+        default=None,
+        help=(
+            "声纹库 JSON 路径（默认 $RVI_VOICEPRINT_REGISTRY 或 "
+            f"{DEFAULT_REGISTRY}）；存在时自动加载说话人"
+        ),
+    )
+    parser.add_argument(
+        "--reference-dir",
+        default=None,
+        help="TSE 参考音频目录（默认 <registry 所在目录>/voiceprint_refs）",
+    )
     return parser.parse_args(argv)
 
 
@@ -116,7 +175,67 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise RuntimeError(f"invalid engine chunk size: {chunk_samples}")
 
     device_map = args.device_map if args.device_map is not None else args.device
-    engine = build_local_engine(cfg, device=args.device, device_map=device_map)
+    registry_path = (
+        Path(args.registry).expanduser().resolve()
+        if args.registry
+        else _default_registry_path().resolve()
+    )
+    reference_dir = (
+        Path(args.reference_dir).expanduser().resolve()
+        if args.reference_dir
+        else registry_path.parent / "voiceprint_refs"
+    )
+    backends = build_local_backends(
+        cfg, device=args.device, device_map=device_map
+    )
+    registry = VoiceprintRegistry(
+        backend=backends.voiceprint,
+        sample_rate=cfg.sample_rate,
+        min_enroll_ms=cfg.voiceprint_min_enroll_ms,
+        min_rms=cfg.voiceprint_min_rms,
+        min_score=cfg.identity_min_score,
+        min_margin=cfg.identity_min_margin,
+    )
+    if registry_path.is_file():
+        try:
+            registry.load(str(registry_path))
+        except Exception as exc:
+            print(f"加载声纹库失败 {registry_path}: {exc}", file=sys.stderr)
+            return 1
+        profiles = registry.list()
+        loaded_refs = 0
+        for profile in profiles:
+            ref_path = reference_dir / f"{_safe_name(profile.speaker_id)}.wav"
+            if not ref_path.is_file():
+                continue
+            try:
+                ref_audio = _load_wav(ref_path, cfg.sample_rate)
+                register_speaker_reference(
+                    backends,
+                    profile.speaker_id,
+                    ref_audio,
+                    embedding=profile.embedding,
+                )
+                loaded_refs += 1
+            except Exception as exc:
+                print(
+                    f"[声纹] 说话人 {profile.speaker_id!r} 的 TSE 参考加载失败: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        print(
+            f"[声纹] 已加载 {len(profiles)} 个说话人（TSE 参考 {loaded_refs} 个）："
+            + ", ".join(p.speaker_id for p in profiles),
+            file=sys.stderr,
+            flush=True,
+        )
+    else:
+        print(
+            f"[声纹] 未找到声纹库 {registry_path}；可用 scripts/enroll_speaker.py 注册",
+            file=sys.stderr,
+            flush=True,
+        )
+    engine = build_local_engine(cfg, backends=backends, registry=registry)
 
     # Warm up VAD/Diar model loading with silence so the first live chunk does
     # not stall for seconds.  ASR/TSE/BSS still load lazily on first use.

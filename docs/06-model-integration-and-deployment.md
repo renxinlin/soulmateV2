@@ -127,6 +127,7 @@ vp_custom = OnnxVoiceprintBackend(
 - 注册质量门控（引擎/注册库强制）：时长 ≥ `voiceprint_min_enroll_ms`（默认 1500 ms）、RMS ≥ `voiceprint_min_rms`、`echo_active=False`、`overlap=False`；不满足抛 `EnrollmentRejected`。
 - 身份识别采用 top-1 余弦分数 `>= identity_min_score` 且与 top-2 的 margin `>= identity_min_margin` 双阈值；阈值必须在真机数据上校准（见 8.1 节）。
 - 引擎只在“单槽位活跃且非回声风险”的连续 ≥ `voiceprint_evidence_ms`（默认 600 ms）音频提取 evidence；不会用重叠音频、纯回声、TSE/BSS 输出更新注册库。
+- 命令行集成：`scripts/enroll_speaker.py <speaker_id> --wav <16k单人wav>` 将声纹库（默认 `artifacts/voiceprints.json`，0600）与 TSE 参考音频（`artifacts/voiceprint_refs/<speaker_id>.wav`，0600，已 gitignore）持久化；`scripts/run_microphone.py` 启动时自动加载声纹库与参考并注册 TSE cue，可用 `--registry` / `--reference-dir` 覆盖路径。
 - 持久化：`save()` 使用临时文件 + `fsync` + `0600` 权限 + `os.replace` 原子替换；`load()` 校验结构与数值。生产环境仍需在文件系统/对象存储层做加密（KMS/信封加密）、访问审计、删除与保留策略；不要在日志中记录原始嵌入或被识别的生物特征原文。
 
 ## 6. TSE（WeSep Online BSRNN）与 BSS（MossFormer2）

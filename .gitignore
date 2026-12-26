@@ -10,3 +10,5 @@ venv/
 .env
 .DS_Store
 models/
+artifacts/voiceprints.json
+artifacts/voiceprint_refs/
