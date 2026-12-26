@@ -15,6 +15,7 @@ two runner styles:
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
@@ -23,7 +24,11 @@ import numpy as np
 from ..models import require_model_file
 from .base import BackendUnavailableError
 
-_DEFAULT_MIN_CUE_SIMILARITY = 0.95
+# Local CAM++ CPU smoke measured same-speaker cosine ~0.667 and different
+# speaker ~0.067; 0.50 accepts cross-utterance same-speaker voiceprints while
+# still rejecting unrelated cues. Exact registry-template cues match at 1.0.
+# Calibrate on target-device audio before release (docs/06 section 8).
+_DEFAULT_MIN_CUE_SIMILARITY = 0.50
 _REF_MIN_SAMPLES = 3 * 16000
 _REF_MAX_SAMPLES = 10 * 16000
 _MIXTURE_MAX_SAMPLES = 60 * 16000
@@ -58,9 +63,12 @@ class WesepOnnxRunner:
         self.model_path = str(model_path)
         self._voiceprint = voiceprint
         self.min_similarity = float(min_similarity)
+        if not (0.0 < self.min_similarity <= 1.0):
+            raise ValueError("min_similarity must be in (0, 1]")
         self._providers = list(providers) if providers else ["CPUExecutionProvider"]
         self._session = session
         self._references: List[Tuple[np.ndarray, np.ndarray, str]] = []
+        self._ref_lock = threading.RLock()
 
     # ---- model -----------------------------------------------------------
     def _ensure_session(self) -> Any:
@@ -126,11 +134,27 @@ class WesepOnnxRunner:
         unit = _unit(np.asarray(embedding, dtype=np.float32))
         if unit is None:
             raise ValueError("reference cue embedding must be finite and non-zero")
-        self._references.append((unit, ref.copy(), str(speaker_id)))
+        with self._ref_lock:
+            self._references.append((unit, ref.copy(), str(speaker_id)))
         return unit
 
-    def _lookup_reference(self, cue: np.ndarray) -> Tuple[np.ndarray, str]:
-        if not self._references:
+    @property
+    def reference_count(self) -> int:
+        with self._ref_lock:
+            return len(self._references)
+
+    def reference_speakers(self) -> List[str]:
+        with self._ref_lock:
+            return sorted({speaker_id for _, _, speaker_id in self._references})
+
+    def clear_references(self) -> None:
+        with self._ref_lock:
+            self._references.clear()
+
+    def _match_reference(self, cue: np.ndarray) -> Tuple[np.ndarray, str, float]:
+        with self._ref_lock:
+            references = list(self._references)
+        if not references:
             raise BackendUnavailableError(
                 "WeSep ONNX runner has no registered reference audio for the "
                 "target cue; call register_reference() for enrolled speakers."
@@ -140,7 +164,12 @@ class WesepOnnxRunner:
             raise ValueError("target cue must be finite and non-zero")
         best_score = -1.0
         best: Optional[Tuple[np.ndarray, str]] = None
-        for ref_unit, ref_audio, speaker_id in self._references:
+        for ref_unit, ref_audio, speaker_id in references:
+            if ref_unit.shape != unit.shape:
+                raise ValueError(
+                    "target cue dimension mismatch with registered reference: "
+                    f"{unit.shape} vs {ref_unit.shape}"
+                )
             score = float(np.dot(ref_unit, unit))
             if score > best_score:
                 best_score = score
@@ -150,7 +179,16 @@ class WesepOnnxRunner:
                 "no registered reference audio matches the target cue "
                 f"(best cosine={best_score:.3f} < {self.min_similarity:.3f})"
             )
-        return best
+        return best[0].copy(), best[1], best_score
+
+    def match_reference(self, cue: np.ndarray) -> Tuple[str, float]:
+        """Return ``(speaker_id, cosine)`` for the best registered reference."""
+        _reference, speaker_id, score = self._match_reference(cue)
+        return speaker_id, score
+
+    def _lookup_reference(self, cue: np.ndarray) -> Tuple[np.ndarray, str]:
+        reference, speaker_id, _score = self._match_reference(cue)
+        return reference, speaker_id
 
     # ---- inference -------------------------------------------------------
     def __call__(self, audio: np.ndarray, cue: np.ndarray) -> np.ndarray:
@@ -238,6 +276,30 @@ class WesepOnlineBsrnnBackend:
         return self._reference_runner.register_reference(
             reference_audio, speaker_id=speaker_id, embedding=embedding
         )
+
+    @property
+    def reference_count(self) -> int:
+        if self._reference_runner is None:
+            return 0
+        return self._reference_runner.reference_count
+
+    def reference_speakers(self) -> List[str]:
+        if self._reference_runner is None:
+            return []
+        return self._reference_runner.reference_speakers()
+
+    def clear_references(self) -> None:
+        if self._reference_runner is not None:
+            self._reference_runner.clear_references()
+
+    def match_reference(self, cue: np.ndarray) -> Tuple[str, float]:
+        """Return ``(speaker_id, cosine)`` matched against the local reference bank."""
+        if self._reference_runner is None:
+            raise BackendUnavailableError(
+                "local WeSep ONNX runner is not configured; match_reference "
+                "requires the project-local reference bank"
+            )
+        return self._reference_runner.match_reference(cue)
 
     def extract(
         self,

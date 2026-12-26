@@ -37,6 +37,18 @@ class FailingTse:
         raise RuntimeError("tse failed")
 
 
+class RecordingTse:
+    def __init__(self, inner=None) -> None:
+        self.inner = inner or SpectralTseBackend()
+        self.cues = []
+        self.calls = 0
+
+    def extract(self, audio, cue, sample_rate=16000):
+        self.calls += 1
+        self.cues.append(np.asarray(cue, dtype=np.float32).copy())
+        return self.inner.extract(audio, cue, sample_rate)
+
+
 class FailingBss:
     def separate(self, audio, sample_rate=16000, max_sources=2):
         raise RuntimeError("bss failed")
@@ -264,6 +276,80 @@ def test_overlap_without_registry_uses_track_cue() -> None:
     assert metrics["tse_routes"] == 1
     assert metrics["voiceprint_evidences"] >= 1
     assert metrics["identities_unknown"] == 1
+
+
+def test_overlap_multi_enrolled_speakers_selects_target_voiceprint() -> None:
+    mic = np.zeros(ms(3000), dtype=np.float32)
+    place_voice(mic, "bob", 200, 1800)
+    place_voice(mic, "alice", 800, 1600)
+    diar = [
+        (200, 800, 0),
+        (800, 1600, 0),
+        (800, 1600, 1),
+        (1600, 1900, 0),
+    ]
+    asr_script = [("bob", 0, 2400, "小伴，帮我查一下天气")]
+    recording = RecordingTse()
+    engine, asr, _ = make_engine(
+        diar_script=diar,
+        asr_script=asr_script,
+        enroll=[("alice", "alice"), ("bob", "bob")],
+        tse=recording,
+        bss=SpectralBssBackend(),
+    )
+    events = process_audio(engine, mic)
+    finish(engine, events)
+    final = of_type(events, "turn.final")[0]
+    assert final.speaker_id == "bob"
+    assert final.source == "tse"
+    assert final.route_reason == "overlap_tse_registry"
+    assert final.text == "小伴，帮我查一下天气"
+    assert recording.calls == 1
+    wp = SpectralVoiceprintBackend()
+    bob_vec = wp.extract(synth_voice("bob", 1000))
+    alice_vec = wp.extract(synth_voice("alice", 1000))
+    cue = recording.cues[0]
+    assert float(np.dot(cue, bob_vec)) > 0.99
+    assert float(np.dot(cue, alice_vec)) < 0.5
+    assert engine.registry.speaker_ids() == ["alice", "bob"]
+
+
+def test_tse_selects_best_template_from_multi_voiceprint_speaker() -> None:
+    mic = np.zeros(ms(3000), dtype=np.float32)
+    place_voice(mic, "bob", 200, 1800)
+    place_voice(mic, "alice", 800, 1600)
+    diar = [
+        (200, 800, 0),
+        (800, 1600, 0),
+        (800, 1600, 1),
+        (1600, 1900, 0),
+    ]
+    asr_script = [(None, 0, 2400, "小伴，帮我查一下天气")]
+    recording = RecordingTse()
+    engine, asr, _ = make_engine(
+        diar_script=diar,
+        asr_script=asr_script,
+        enroll=[("alice", "alice")],
+        tse=recording,
+        bss=SpectralBssBackend(),
+    )
+    updated = engine.enroll("alice", synth_voice("bob", 2000, SR))
+    assert updated.count == 2 and len(updated.embeddings) == 2
+    events = process_audio(engine, mic)
+    finish(engine, events)
+    final = of_type(events, "turn.final")[0]
+    assert final.speaker_id == "alice"
+    assert final.source == "tse"
+    assert final.route_reason == "overlap_tse_registry"
+    assert final.identity_confidence > 0.9
+    assert final.text == "小伴，帮我查一下天气"
+    assert recording.calls == 1
+    wp = SpectralVoiceprintBackend()
+    bob_vec = wp.extract(synth_voice("bob", 1000))
+    alice_vec = wp.extract(synth_voice("alice", 1000))
+    cue = recording.cues[0]
+    assert float(np.dot(cue, bob_vec)) > 0.99
+    assert float(np.dot(cue, alice_vec)) < 0.5
 
 
 def test_tse_disabled_falls_back_to_raw_degraded_and_bss() -> None:

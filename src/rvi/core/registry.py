@@ -35,6 +35,12 @@ def _normalize(vec: np.ndarray) -> Optional[np.ndarray]:
     return (arr / norm).astype(np.float32)
 
 
+def _profile_templates(profile: VoiceProfile) -> Tuple[np.ndarray, ...]:
+    if profile.embeddings:
+        return tuple(profile.embeddings)
+    return (profile.embedding,)
+
+
 class VoiceprintRegistry:
     def __init__(
         self,
@@ -106,14 +112,32 @@ class VoiceprintRegistry:
         with self._lock:
             existing = self._profiles.get(speaker_id)
             if existing is None:
-                profile = VoiceProfile(speaker_id=speaker_id, embedding=unit, count=1)
+                templates = (unit,)
+                profile = VoiceProfile(
+                    speaker_id=speaker_id,
+                    embedding=unit,
+                    count=1,
+                    embeddings=templates,
+                )
                 self._profiles[speaker_id] = profile
-                return VoiceProfile(speaker_id=speaker_id, embedding=unit.copy(), count=1)
+                return VoiceProfile(
+                    speaker_id=speaker_id,
+                    embedding=unit.copy(),
+                    count=1,
+                    embeddings=(unit.copy(),),
+                )
             if existing.embedding.shape != unit.shape:
                 raise ValueError(
                     "embedding dimension mismatch for speaker "
                     f"{speaker_id!r}: {existing.embedding.shape} vs {unit.shape}"
                 )
+            existing_templates = _profile_templates(existing)
+            for template in existing_templates:
+                if template.shape != unit.shape:
+                    raise ValueError(
+                        "embedding dimension mismatch for speaker "
+                        f"{speaker_id!r}: {template.shape} vs {unit.shape}"
+                    )
             total = int(existing.count) + 1
             merged = (
                 existing.embedding.astype(np.float64) * float(existing.count)
@@ -122,10 +146,21 @@ class VoiceprintRegistry:
             merged_unit = _normalize(merged.astype(np.float32))
             if merged_unit is None:
                 merged_unit = unit
-            profile = VoiceProfile(speaker_id=speaker_id, embedding=merged_unit, count=total)
+            templates = tuple(
+                t.copy() for t in (*existing_templates, unit)
+            )
+            profile = VoiceProfile(
+                speaker_id=speaker_id,
+                embedding=merged_unit,
+                count=total,
+                embeddings=templates,
+            )
             self._profiles[speaker_id] = profile
             return VoiceProfile(
-                speaker_id=speaker_id, embedding=merged_unit.copy(), count=total
+                speaker_id=speaker_id,
+                embedding=merged_unit.copy(),
+                count=total,
+                embeddings=tuple(t.copy() for t in templates),
             )
 
     # ---- identification --------------------------------------------------
@@ -139,12 +174,14 @@ class VoiceprintRegistry:
             return IdentificationResult(None, 0.0, 0.0, 0.0, False)
         scored: List[Tuple[float, str]] = []
         for profile in profiles:
-            if profile.embedding.shape != unit.shape:
-                raise ValueError(
-                    "embedding dimension mismatch with profile "
-                    f"{profile.speaker_id!r}: {unit.shape} vs {profile.embedding.shape}"
-                )
-            score = float(np.dot(profile.embedding, unit))
+            templates = _profile_templates(profile)
+            for template in templates:
+                if template.shape != unit.shape:
+                    raise ValueError(
+                        "embedding dimension mismatch with profile "
+                        f"{profile.speaker_id!r}: {unit.shape} vs {template.shape}"
+                    )
+            score = max(float(np.dot(template, unit)) for template in templates)
             scored.append((score, profile.speaker_id))
         scored.sort(key=lambda item: (-item[0], item[1]))
         top_score, top_id = scored[0]
@@ -162,6 +199,30 @@ class VoiceprintRegistry:
         )
 
     # ---- profile access --------------------------------------------------
+    def cue_for(
+        self, speaker_id: str, query: Optional[np.ndarray] = None
+    ) -> Optional[np.ndarray]:
+        """Return the enrolled template best matching ``query`` for TSE cueing.
+
+        When ``query`` is unavailable or incompatible, the first enrolled
+        template is returned so a registered speaker can still drive TSE.
+        """
+        with self._lock:
+            profile = self._profiles.get(speaker_id)
+            if profile is None:
+                return None
+            templates = tuple(t.copy() for t in _profile_templates(profile))
+        if not templates:
+            return None
+        query_unit = _normalize(query) if query is not None else None
+        if query_unit is not None and query_unit.shape == templates[0].shape:
+            best_idx = max(
+                range(len(templates)),
+                key=lambda idx: float(np.dot(templates[idx], query_unit)),
+            )
+            return templates[best_idx]
+        return templates[0]
+
     def get(self, speaker_id: str) -> Optional[VoiceProfile]:
         with self._lock:
             profile = self._profiles.get(speaker_id)
@@ -171,6 +232,7 @@ class VoiceprintRegistry:
                 speaker_id=profile.speaker_id,
                 embedding=profile.embedding.copy(),
                 count=profile.count,
+                embeddings=tuple(t.copy() for t in profile.embeddings),
             )
 
     def remove(self, speaker_id: str) -> bool:
@@ -186,7 +248,10 @@ class VoiceprintRegistry:
             profiles = sorted(self._profiles.values(), key=lambda p: p.speaker_id)
             return [
                 VoiceProfile(
-                    speaker_id=p.speaker_id, embedding=p.embedding.copy(), count=p.count
+                    speaker_id=p.speaker_id,
+                    embedding=p.embedding.copy(),
+                    count=p.count,
+                    embeddings=tuple(t.copy() for t in p.embeddings),
                 )
                 for p in profiles
             ]
@@ -210,12 +275,16 @@ class VoiceprintRegistry:
         os.makedirs(parent, exist_ok=True)
         with self._lock:
             payload: Dict[str, Any] = {
-                "version": 1,
+                "version": 2,
                 "sample_rate": self.sample_rate,
                 "profiles": [
                     {
                         "speaker_id": p.speaker_id,
                         "embedding": [float(x) for x in p.embedding.tolist()],
+                        "embeddings": [
+                            [float(x) for x in t.tolist()]
+                            for t in _profile_templates(p)
+                        ],
                         "count": int(p.count),
                     }
                     for p in sorted(self._profiles.values(), key=lambda x: x.speaker_id)
@@ -254,11 +323,33 @@ class VoiceprintRegistry:
             unit = _normalize(np.asarray(item.get("embedding"), dtype=np.float32))
             if unit is None:
                 raise ValueError(f"invalid embedding for profile {speaker_id!r}")
+            raw_templates = item.get("embeddings")
+            if raw_templates is None:
+                templates: Tuple[np.ndarray, ...] = (unit,)
+            else:
+                if not isinstance(raw_templates, list) or not raw_templates:
+                    raise ValueError(
+                        f"invalid embeddings for profile {speaker_id!r}"
+                    )
+                parsed: List[np.ndarray] = []
+                for raw_template in raw_templates:
+                    template = _normalize(
+                        np.asarray(raw_template, dtype=np.float32)
+                    )
+                    if template is None or template.shape != unit.shape:
+                        raise ValueError(
+                            f"invalid embeddings for profile {speaker_id!r}"
+                        )
+                    parsed.append(template)
+                templates = tuple(parsed)
             count = int(item.get("count", 1))
             if count < 1:
                 raise ValueError(f"invalid count for profile {speaker_id!r}")
             loaded[speaker_id] = VoiceProfile(
-                speaker_id=speaker_id, embedding=unit, count=count
+                speaker_id=speaker_id,
+                embedding=unit,
+                count=count,
+                embeddings=templates,
             )
         with self._lock:
             if replace:
@@ -273,6 +364,13 @@ class VoiceprintRegistry:
                             raise ValueError(
                                 f"embedding dimension mismatch while merging {speaker_id!r}"
                             )
+                        existing_templates = _profile_templates(existing)
+                        loaded_templates = _profile_templates(profile)
+                        for template in (*existing_templates, *loaded_templates):
+                            if template.shape != existing.embedding.shape:
+                                raise ValueError(
+                                    f"embedding dimension mismatch while merging {speaker_id!r}"
+                                )
                         total = existing.count + profile.count
                         merged = (
                             existing.embedding * existing.count
@@ -281,8 +379,15 @@ class VoiceprintRegistry:
                         unit = _normalize(merged)
                         if unit is None:
                             unit = profile.embedding
+                        templates = tuple(
+                            t.copy()
+                            for t in (*existing_templates, *loaded_templates)
+                        )
                         self._profiles[speaker_id] = VoiceProfile(
-                            speaker_id=speaker_id, embedding=unit, count=total
+                            speaker_id=speaker_id,
+                            embedding=unit,
+                            count=total,
+                            embeddings=templates,
                         )
         return self
 

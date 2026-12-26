@@ -134,6 +134,8 @@ def test_registry_enroll_identify_and_profile_management() -> None:
     p1 = reg.enroll("alice", audio)
     p2 = reg.enroll("bob", audio)
     assert p1.speaker_id == "alice" and p1.count == 1
+    assert len(p1.embeddings) == 1
+    np.testing.assert_allclose(p1.embeddings[0], p1.embedding)
     assert p2.speaker_id == "bob" and p2.count == 1
     assert np.linalg.norm(p1.embedding) == pytest.approx(1.0)
     assert len(reg) == 2
@@ -142,8 +144,11 @@ def test_registry_enroll_identify_and_profile_management() -> None:
     assert [p.speaker_id for p in reg.list()] == ["alice", "bob"]
     got = reg.get("alice")
     assert got is not None and got.embedding.tolist() == [1.0, 0.0, 0.0]
+    assert len(got.embeddings) == 1
     got.embedding[0] = 99.0
+    got.embeddings[0][0] = 99.0
     assert reg.get("alice").embedding[0] == 1.0
+    assert reg.get("alice").embeddings[0][0] == 1.0
     assert reg.get("nobody") is None
 
     res = reg.identify([1, 0, 0])
@@ -192,17 +197,20 @@ def test_registry_weighted_merge_and_quality_gates() -> None:
     reg = VoiceprintRegistry(backend=backend)
     audio = _tone(2.0)
     first = reg.enroll("alice", audio)
-    assert first.count == 1
+    assert first.count == 1 and len(first.embeddings) == 1
     second = reg.enroll("alice", audio)
-    assert second.count == 2
+    assert second.count == 2 and len(second.embeddings) == 2
     expected = np.array([1.0, 1.0]) / np.sqrt(2.0)
     np.testing.assert_allclose(second.embedding, expected, atol=1e-6)
+    np.testing.assert_allclose(second.embeddings[0], [1.0, 0.0])
+    np.testing.assert_allclose(second.embeddings[1], [0.0, 1.0])
     third = reg.enroll("alice", audio)
-    assert third.count == 3
+    assert third.count == 3 and len(third.embeddings) == 3
     merged = (expected * 2 + np.array([1.0, 0.0])) / 3.0
     merged = merged / np.linalg.norm(merged)
     np.testing.assert_allclose(third.embedding, merged, atol=1e-6)
     assert reg.get("alice").count == 3
+    assert len(reg.get("alice").embeddings) == 3
     assert backend.calls[0][1] == 16000
 
     with pytest.raises(ValueError):
@@ -261,20 +269,23 @@ def test_registry_save_load_atomic_and_validation(tmp_path) -> None:
     assert stat.S_IMODE(os.stat(target).st_mode) == 0o600
     assert sorted(os.listdir(target.parent)) == ["voiceprints.json"]
     payload = json.loads(target.read_text(encoding="utf-8"))
-    assert payload["version"] == 1
+    assert payload["version"] == 2
     assert payload["sample_rate"] == 16000
     assert [p["speaker_id"] for p in payload["profiles"]] == ["alice", "bob"]
     assert len(payload["profiles"][0]["embedding"]) == 3
+    assert len(payload["profiles"][0]["embeddings"]) == 1
 
     loaded = VoiceprintRegistry()
     assert loaded.load(str(target)) is loaded
     assert loaded.speaker_ids() == ["alice", "bob"]
     np.testing.assert_allclose(loaded.get("alice").embedding, [1, 0, 0])
+    np.testing.assert_allclose(loaded.get("alice").embeddings[0], [1, 0, 0])
     assert loaded.get("alice").count == 1
 
-    # replace=False merges weighted by count.
+    # replace=False merges weighted by count and concatenates templates.
     loaded.load(str(target), replace=False)
     assert loaded.get("alice").count == 2
+    assert len(loaded.get("alice").embeddings) == 2
     np.testing.assert_allclose(loaded.get("alice").embedding, [1, 0, 0])
     assert loaded.get("bob").count == 2
 
@@ -297,6 +308,43 @@ def test_registry_save_load_atomic_and_validation(tmp_path) -> None:
     bad.write_text(json.dumps({"profiles": [{"speaker_id": "", "embedding": [1, 0]}]}))
     with pytest.raises(ValueError):
         VoiceprintRegistry().load(str(bad))
+    bad.write_text(
+        json.dumps(
+            {"profiles": [{"speaker_id": "x", "embedding": [1, 0], "embeddings": []}]}
+        )
+    )
+    with pytest.raises(ValueError):
+        VoiceprintRegistry().load(str(bad))
+    bad.write_text(
+        json.dumps(
+            {
+                "profiles": [
+                    {
+                        "speaker_id": "x",
+                        "embedding": [1, 0],
+                        "embeddings": [[1, 0, 0]],
+                    }
+                ]
+            }
+        )
+    )
+    with pytest.raises(ValueError):
+        VoiceprintRegistry().load(str(bad))
+    bad.write_text(
+        json.dumps(
+            {
+                "profiles": [
+                    {
+                        "speaker_id": "x",
+                        "embedding": [1, 0],
+                        "embeddings": [[0, 0]],
+                    }
+                ]
+            }
+        )
+    )
+    with pytest.raises(ValueError):
+        VoiceprintRegistry().load(str(bad))
     with pytest.raises(FileNotFoundError):
         VoiceprintRegistry().load(str(tmp_path / "missing.json"))
 
@@ -316,6 +364,70 @@ def test_registry_with_spectral_backend_roundtrip() -> None:
     assert res.score > 0.99
     unknown = reg.identify(vp.extract(synth_voice("bob", 1000)))
     assert unknown.speaker_id != "alice"
+
+
+def test_registry_multi_template_identify_cue_and_v1_compat(tmp_path) -> None:
+    backend = FixedBackend([[1, 0, 0], [0, 1, 0], [0, 0, 1]])
+    reg = VoiceprintRegistry(backend=backend)
+    audio = _tone()
+    reg.enroll("alice", audio)
+    alice = reg.enroll("alice", audio)
+    reg.enroll("bob", audio)
+    assert alice.count == 2 and len(alice.embeddings) == 2
+    np.testing.assert_allclose(alice.embeddings[0], [1, 0, 0])
+    np.testing.assert_allclose(alice.embeddings[1], [0, 1, 0])
+
+    # Identification uses the best template per speaker, then top-2 margin.
+    hit = reg.identify([0, 1, 0])
+    assert hit.matched is True and hit.speaker_id == "alice"
+    assert hit.score == pytest.approx(1.0)
+    assert hit.second_score == pytest.approx(0.0)
+    hit2 = reg.identify([0.6, 0.8, 0])
+    assert hit2.matched is True and hit2.speaker_id == "alice"
+    assert hit2.score == pytest.approx(0.8)
+    bob = reg.identify([0, 0, 1])
+    assert bob.matched is True and bob.speaker_id == "bob"
+
+    # TSE cue selection picks the template nearest the track embedding.
+    np.testing.assert_allclose(reg.cue_for("alice", [0.1, 0.99, 0]), [0, 1, 0])
+    np.testing.assert_allclose(reg.cue_for("alice", [0.99, 0.1, 0]), [1, 0, 0])
+    np.testing.assert_allclose(reg.cue_for("alice"), [1, 0, 0])
+    np.testing.assert_allclose(reg.cue_for("alice", [1, 0]), [1, 0, 0])
+    assert reg.cue_for("nobody") is None
+
+    target = tmp_path / "voiceprints.json"
+    reg.save(str(target))
+    payload = json.loads(target.read_text(encoding="utf-8"))
+    assert payload["version"] == 2
+    alice_payload = next(
+        p for p in payload["profiles"] if p["speaker_id"] == "alice"
+    )
+    assert len(alice_payload["embeddings"]) == 2
+    restored = VoiceprintRegistry.from_file(str(target))
+    assert len(restored.get("alice").embeddings) == 2
+    assert restored.identify([0, 1, 0]).speaker_id == "alice"
+
+    # Version-1 registries without templates still load as one template.
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "sample_rate": 16000,
+                "profiles": [
+                    {"speaker_id": "legacy", "embedding": [1, 0, 0], "count": 1}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = VoiceprintRegistry()
+    loaded.load(str(legacy))
+    assert len(loaded.get("legacy").embeddings) == 1
+    np.testing.assert_allclose(
+        loaded.get("legacy").embeddings[0], [1, 0, 0]
+    )
+    assert loaded.identify([1, 0, 0]).speaker_id == "legacy"
 
 
 # ---------------------------------------------------------------------------

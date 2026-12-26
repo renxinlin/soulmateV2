@@ -1,32 +1,32 @@
 #!/usr/bin/env python3
-"""Enroll a speaker voiceprint from a WAV file for live microphone runs.
+"""Enroll one speaker's voiceprints from one or more WAV files.
 
-The script extracts a CAM++ embedding with the project-local voiceprint model,
+The script extracts CAM++ embeddings with the project-local voiceprint model,
 applies the engine quality gates (duration >= 1.5 s, RMS, clean speech), stores
-the profile in a 0600 JSON registry, and saves the normalized 16 kHz reference
-waveform used by the local WeSep TSE runner.  ``run_microphone.py`` loads the
-same registry and reference directory on startup.
+one or more normalized templates per speaker in a 0600 JSON registry, and saves
+the normalized 16 kHz reference waveforms used by the local WeSep TSE runner.
+``--wav`` can be repeated to register multiple voiceprints/templates for the
+same speaker; invoke the script again with another speaker id to build a
+multi-speaker registry.  ``run_microphone.py`` loads the same registry and all
+reference WAVs on startup.
 
 Examples::
 
     python3 scripts/enroll_speaker.py alice \\
-        --wav models/samples/speaker1_a_cn_16k.wav
-    python3 scripts/enroll_speaker.py alice \\
-        --wav /path/to/clean_16k_mono.wav \\
-        --registry /data/voiceprints.json
+        --wav models/samples/speaker1_a_cn_16k.wav \\
+        --wav models/samples/speaker1_b_cn_16k.wav
+    python3 scripts/enroll_speaker.py bob \\
+        --wav models/samples/speaker2_a_cn_16k.wav
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import sys
 from pathlib import Path
 from typing import Any, List, Optional
-
-import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -40,6 +40,11 @@ from rvi.local_runtime import (  # noqa: E402
     build_local_engine,
     register_speaker_reference,
 )
+from rvi.voiceprint_store import (  # noqa: E402
+    load_wav,
+    reference_path,
+    write_reference_wav,
+)
 
 DEFAULT_REGISTRY = ROOT / "artifacts" / "voiceprints.json"
 
@@ -50,42 +55,20 @@ def _default_registry_path() -> Path:
     ).expanduser()
 
 
-def _safe_name(speaker_id: str) -> str:
-    cleaned = "".join(
-        ch if (ch.isalnum() or ch in "-_.") else "_" for ch in speaker_id.strip()
-    )
-    return cleaned or "speaker"
-
-
-def _load_wav(path: Path, target_sr: int) -> np.ndarray:
-    import soundfile as sf  # type: ignore
-
-    audio, sample_rate = sf.read(str(path), dtype="float32", always_2d=False)
-    arr = np.asarray(audio, dtype=np.float32)
-    if arr.ndim == 2:
-        arr = arr.mean(axis=1).astype(np.float32)
-    if arr.ndim != 1:
-        raise ValueError(f"audio must be mono (got shape {arr.shape})")
-    if arr.size == 0:
-        raise ValueError("audio file is empty")
-    if not np.all(np.isfinite(arr)):
-        raise ValueError("audio contains non-finite samples")
-    if int(sample_rate) != target_sr:
-        from scipy.signal import resample_poly  # type: ignore
-
-        g = math.gcd(int(sample_rate), int(target_sr))
-        arr = resample_poly(
-            arr, int(target_sr) // g, int(sample_rate) // g
-        ).astype(np.float32)
-    return np.ascontiguousarray(arr, dtype=np.float32)
-
-
 def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="从 WAV 文件注册说话人声纹并保存 TSE 参考（16 kHz 单声道）"
     )
     parser.add_argument("speaker_id", help="说话人标识，例如 alice")
-    parser.add_argument("--wav", required=True, help="干净单人语音 WAV 文件路径")
+    parser.add_argument(
+        "--wav",
+        action="append",
+        required=True,
+        help=(
+            "干净单人语音 WAV 文件路径；可重复传入多次，为同一说话人注册多条声纹"
+            "并分别保存 TSE 参考"
+        ),
+    )
     parser.add_argument(
         "--registry",
         default=None,
@@ -108,21 +91,6 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _write_reference_wav(path: Path, audio: np.ndarray, sample_rate: int) -> None:
-    import soundfile as sf  # type: ignore
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
-    tmp = path.with_name(path.name + ".tmp.wav")
-    sf.write(str(tmp), audio, sample_rate, subtype="FLOAT")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-    os.chmod(path, 0o600)
-
-
 def main(argv: Optional[List[str]] = None) -> int:
     args = _parse_args(argv)
     cfg = EngineConfig()
@@ -138,11 +106,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     device_map = args.device_map if args.device_map is not None else args.device
 
-    try:
-        audio = _load_wav(Path(args.wav).expanduser(), cfg.sample_rate)
-    except Exception as exc:
-        print(f"读取音频失败: {exc}", file=sys.stderr)
-        return 2
+    wav_paths = [Path(item).expanduser() for item in args.wav]
+    audios: List[Any] = []
+    for wav_path in wav_paths:
+        try:
+            audios.append(load_wav(wav_path, cfg.sample_rate))
+        except Exception as exc:
+            print(f"读取音频失败 {wav_path}: {exc}", file=sys.stderr)
+            return 2
 
     backends = build_local_backends(
         cfg, device=args.device, device_map=device_map
@@ -163,36 +134,72 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
     engine = build_local_engine(cfg, backends=backends, registry=registry)
 
+    template_entries: List[dict] = []
+    written_refs: List[Path] = []
+    profile = None
+
+    def cleanup_refs() -> None:
+        for ref_path in written_refs:
+            try:
+                ref_path.unlink()
+            except OSError:
+                pass
+
     try:
-        profile = engine.enroll(args.speaker_id, audio)
+        for source_path, audio in zip(wav_paths, audios):
+            profile = engine.enroll(args.speaker_id, audio)
+            template_index = max(0, len(profile.embeddings) - 1)
+            ref_path = reference_path(
+                reference_dir, profile.speaker_id, template_index
+            )
+            existed = ref_path.is_file()
+            write_reference_wav(ref_path, audio, cfg.sample_rate)
+            if not existed:
+                written_refs.append(ref_path)
+            register_speaker_reference(
+                backends,
+                profile.speaker_id,
+                audio,
+                embedding=profile.embeddings[template_index]
+                if profile.embeddings
+                else profile.embedding,
+            )
+            template_entries.append(
+                {
+                    "template_index": template_index,
+                    "source_wav": str(source_path.resolve()),
+                    "reference_wav": str(ref_path),
+                    "duration_ms": round(
+                        audio.size * 1000.0 / cfg.sample_rate, 1
+                    ),
+                }
+            )
     except EnrollmentRejected as exc:
+        cleanup_refs()
         print(
             f"注册被拒绝: reason={exc.reason} message={exc}",
             file=sys.stderr,
         )
         return 1
     except Exception as exc:
+        cleanup_refs()
         print(f"声纹注册失败: {exc}", file=sys.stderr)
         return 1
 
     try:
         saved_path = registry.save(str(registry_path))
-        register_speaker_reference(
-            backends, args.speaker_id, audio, embedding=profile.embedding
-        )
-        reference_path = reference_dir / f"{_safe_name(args.speaker_id)}.wav"
-        _write_reference_wav(reference_path, audio, cfg.sample_rate)
     except Exception as exc:
-        print(f"保存声纹/参考失败: {exc}", file=sys.stderr)
+        cleanup_refs()
+        print(f"保存声纹库失败: {exc}", file=sys.stderr)
         return 1
 
+    template_count = len(profile.embeddings) if profile is not None else 0
     result: Any = {
-        "speaker_id": profile.speaker_id,
-        "profile_count": int(profile.count),
-        "duration_ms": round(audio.size * 1000.0 / cfg.sample_rate, 1),
-        "sample_rate": cfg.sample_rate,
+        "speaker_id": profile.speaker_id if profile is not None else args.speaker_id,
+        "profile_count": int(profile.count) if profile is not None else 0,
+        "template_count": template_count,
+        "templates": template_entries,
         "registry": saved_path,
-        "reference_wav": str(reference_path),
         "note": "声纹与参考音频包含生物特征，已按 0600 保存；请勿提交到仓库",
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))

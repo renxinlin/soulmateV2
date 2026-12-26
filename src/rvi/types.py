@@ -49,6 +49,7 @@ class VoiceProfile:
     speaker_id: str
     embedding: np.ndarray
     count: int = 1
+    embeddings: Tuple[np.ndarray, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -30,6 +30,7 @@ def test_default_config_derived_values() -> None:
     assert cfg.wake_words == ("小伴",)
     assert "ok" in cfg.backchannels
     assert "OK" not in cfg.backchannels
+    assert cfg.tse_min_cue_similarity == 0.5
 
 
 def test_config_valid_custom_override() -> None:
@@ -68,6 +69,8 @@ def test_config_valid_custom_override() -> None:
         {"identity_min_score": 1.5},
         {"identity_min_margin": -0.01},
         {"identity_min_margin": 1.0},
+        {"tse_min_cue_similarity": 0.0},
+        {"tse_min_cue_similarity": 1.1},
         {"max_speakers": 0},
         {"max_speakers": 9},
         {"min_overlap_ms": 0},

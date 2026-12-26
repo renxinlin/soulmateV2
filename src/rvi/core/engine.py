@@ -696,9 +696,10 @@ class VoiceInputEngine:
             and cfg.tse_use_enrolled_cue
             and self.registry is not None
         ):
-            profile = self.registry.get(track.speaker_id)
-            if profile is not None:
-                cue = profile.embedding
+            cue = self.registry.cue_for(
+                track.speaker_id, query=track.embedding
+            )
+            if cue is not None:
                 cue_source = "registry"
         if cue is None and track.embedding is not None:
             cue = track.embedding

@@ -32,7 +32,7 @@
 
 ## M3 核心状态管理
 
-- [x] M3-1 `VoiceprintRegistry`：enroll、identify、JSON 持久化 0600、删除
+- [x] M3-1 `VoiceprintRegistry`：enroll、identify、JSON 持久化 0600、删除（M10 扩展为同一说话人多模板）
 - [x] M3-2 `TrackManager`：槽位→Track、embedding 累积、身份迟滞
 - [x] M3-3 `FloorManager`：唤醒词、语气词、连续对话、换人
 - [x] M3-4 `ResultArbiter`：canonical 存储、BSS 修订、去重
@@ -100,9 +100,23 @@
 - [x] M9-10 回归：`pytest` 125 passed, 4 skipped（129 收集项）；`compileall` 通过；mock 契约验证 4/4 通过
 - [!] M9-11 真实 LLM 服务端效果与时延验收（领域测试集纠错收益/误改率、P95 时延、并发可用性、失败回退率、数据出站合规）——**待真实服务端与目标测试集，未完成**
 
+## M10 多声纹注册与 TSE 多参考匹配（2026-12-26）
+
+- [x] M10-1 代码分析：确认原实现仅支持多说话人（每人单一聚合声纹）；同一说话人重复注册仅加权合并为单模板、JSON v1 无模板列表、TSE 参考仅单文件且默认余弦阈值 0.95 过严、引擎仅使用聚合质心 cue
+- [x] M10-2 `VoiceProfile.embeddings` 保存逐次注册模板；`VoiceprintRegistry` 多模板 enroll、按模板最大余弦 identify、新增 `cue_for(speaker_id, query)` 选最佳模板；JSON schema v2 持久化并向后兼容 v1；合并时按 count 加权质心并拼接模板
+- [x] M10-3 新增 `src/rvi/voiceprint_store.py`：参考 WAV 编号命名（含 speaker sha1 前缀避免清洗碰撞）、legacy 单文件回退、0600 原子写、16 kHz 读取/重采样
+- [x] M10-4 `scripts/enroll_speaker.py` 支持重复 `--wav` 为同一说话人注册多模板并保存多参考 WAV；不同说话人重复调用同一注册库；失败回滚本次已写参考文件
+- [x] M10-5 `WesepOnnxRunner` / `WesepOnlineBsrnnBackend` 多参考注册（线程安全）、`match_reference` 返回最佳 `(speaker_id, score)`、`reference_count/reference_speakers/clear_references`；默认阈值降至 0.50 且可通过 `EngineConfig.tse_min_cue_similarity` 配置
+- [x] M10-6 引擎 TSE 注册 cue 改用 `registry.cue_for(..., query=track.embedding)`；`local_runtime` 传递阈值；`run_microphone.py` 启动时按注册库模板逐条加载编号/legacy 参考 WAV
+- [x] M10-7 测试：新增 `tests/test_voiceprint_store.py` 并补充注册库/配置/runner/引擎集成用例；全量 `pytest` **137 passed, 4 skipped**
+- [x] M10-8 新增 `scripts/verify_multi_voiceprint.py` 与 `artifacts/multi_voiceprint_verification.json`：**5/5 项通过**（4 项确定性契约 + 本地真实 CAM++/WeSep ONNX CPU smoke：spk1 两模板 + spk2 一模板，参考匹配 3 条，SI-SDR +15.61 dB）
+- [x] M10-9 文档留档 `docs/10-multi-voiceprint-enrollment-and-tse.md`，同步 `README`、`docs/01`、`docs/03`、`docs/04`、`docs/05`、`docs/06`
+- [!] M10-10 真实多说话人麦克风/GPU 场景的多声纹识别率、`identity_min_score` 与 `tse_min_cue_similarity` 阈值校准、参考库规模上限与 8 小时稳定性验收——**待目标设备真实音频，未完成**
+
 ## 当前结论
 
-- 仿真/合约、本地真实权重 CPU smoke（8/8）与端到端场景验证（6/6）：M0～M8 已完成，`pytest` 125 passed, 4 skipped（新增 M9 LLM 尾模块 27 用例）；demo/benchmark 通过。
+- 仿真/合约、本地真实权重 CPU smoke（8/8）、端到端场景验证（6/6）与多声纹/TSE 多参考验证（5/5）：M0～M10 已完成；全量 `pytest` **137 passed, 4 skipped**（新增 M9 LLM 尾模块 27 用例、M10 多声纹/存储/引擎用例 12 个）；demo/benchmark 通过。
+- 多声纹能力：注册库支持同一说话人多条模板（JSON v2，兼容 v1），TSE 支持多参考匹配与最佳模板 cue；本地真实 CPU smoke 验证跨音频同人 cosine=0.667、异人 0.067、多参考 TSE SI-SDR +15.61 dB。**真实多说话人麦克风/GPU 场景的阈值校准仍为 pending**，不得以样本 CPU smoke 替代真机门禁。
 - LLM 转写纠错尾模块（M9）已完成代码、prompt、配置接入、自动化测试与 loopback mock 契约验证（4/4）；**真实 LLM 服务端效果/时延/可用性仍为 pending**，不得以 mock 结果宣称真实纠错精度。
 - CPU 端到端参考数据：端点音频延迟 1078–1485 ms、热单说话人 1555 ms、TSE 热 7101 ms、BSS 异步 49.1 s、打断 500 ms，均不构成 GPU/真机门禁通过。
-- 真实模型部署：**未通过 GPU/真机发布门禁**，按 `docs/06` 第 11 节清单在 GPU/真机环境逐项验收后方可发布；CPU smoke/实测与 LLM mock 验证均不能替代。
+- 真实模型部署：**未通过 GPU/真机发布门禁**，按 `docs/06` 第 11 节清单在 GPU/真机环境逐项验收后方可发布；CPU smoke/实测、LLM mock 验证与多声纹 CPU smoke 均不能替代。

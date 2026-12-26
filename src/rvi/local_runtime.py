@@ -59,7 +59,9 @@ def build_local_backends(
         asr=SenseVoiceAsrBackend(device=device, sample_rate=cfg.sample_rate),
         voiceprint=voiceprint,
         tse=WesepOnlineBsrnnBackend(
-            sample_rate=cfg.sample_rate, voiceprint=voiceprint
+            sample_rate=cfg.sample_rate,
+            voiceprint=voiceprint,
+            min_cue_similarity=cfg.tse_min_cue_similarity,
         ),
         bss=MossFormer2BssBackend(sample_rate=cfg.sample_rate),
     )

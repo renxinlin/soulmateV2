@@ -149,3 +149,26 @@
 7. 边界：mock 验证**不调用真实 LLM、不代表真实纠错准确率/时延/并发可用性**；真实 LLM 服务端验收与 GPU/真机发布门禁保持 pending；文本出站隐私与密钥管理需在生产部署评审。
 8. 代码推送：使用临时 `GIT_ASKPASS` 与 `git -c http.version=HTTP/1.1 -c http.postBuffer=52428800 push origin main` 推送；临时脚本用后删除，未在仓库/`.git/config` 写入任何 Token。
 
+## P8 多声纹注册与 TSE 多参考匹配（2026-12-26）
+
+1. 需求与代码分析结论：现有实现支持“多说话人”（不同 `speaker_id` 各自的单一聚合声纹），但不完整支持“同一说话人多声纹 + TSE 多参考匹配”：
+   - `VoiceprintRegistry.enroll` 对同一 `speaker_id` 重复注册仅按 count 加权合并为单一 `embedding`，模板历史丢弃；`save` 为 JSON v1 无模板列表；
+   - `identify` 仅与聚合质心比较；
+   - `WesepOnnxRunner._references` 虽为列表并遍历取最佳余弦，但 `enroll_speaker.py`/`run_microphone.py` 仅按单参考 WAV（`<safe>.wav`）注册，且默认 `_DEFAULT_MIN_CUE_SIMILARITY=0.95` 高于本地样本实测同人跨音频 0.667，注册说话人跨音频 cue 会被拒绝；
+   - 引擎 TSE 仅取 `profile.embedding` 聚合质心作为 cue，无法按当前语音选最相近模板。
+2. 设计决策与实现：
+   - `VoiceProfile` 新增 `embeddings: Tuple[np.ndarray, ...]`，保留 `embedding` 加权质心兼容旧 API；注册库每次 enroll 追加归一化模板；`identify` 对每个说话人取模板最大余弦再算 top-1/top-2 margin；新增 `cue_for(speaker_id, query)` 按 query 选最佳模板（无效 query 回退首模板）；
+   - 注册库 JSON schema 升级 `version: 2`（每 profile 增加 `embeddings` 列表），加载兼容 v1（按单模板处理）并校验 v2 模板非空/维度一致；`replace=False` 合并时 count 加权质心并拼接模板；
+   - `EngineConfig.tse_min_cue_similarity = 0.50`（校验 `(0,1]`），`local_runtime.build_local_backends` 传入 `WesepOnlineBsrnnBackend`；引擎解析 TSE 注册 cue 改为 `registry.cue_for(track.speaker_id, query=track.embedding)`；
+   - `WesepOnnxRunner` 参考库加 `threading.RLock`，新增 `reference_count`/`reference_speakers()`/`clear_references()`/`match_reference(cue)`，`_match_reference` 做维度校验、遍历全部参考取最佳余弦、低于阈值抛 `BackendUnavailableError`；`WesepOnlineBsrnnBackend` 转发上述接口；默认阈值降至 0.50 并注明需真机校准；
+   - 新增 `src/rvi/voiceprint_store.py`：参考 WAV 编号文件名 `<safe>__<sha1(speaker_id)[:10]>__<idx:03d>.wav` 避免清洗碰撞，index 0 兼容 legacy `<safe>.wav`，`resolve_reference_paths` 逐模板解析，`write_reference_wav` 0600/0700 原子写，`load_wav` 16 kHz 单声道重采样；
+   - `scripts/enroll_speaker.py`：`--wav` 改为可重复 `action="append"`，同一说话人多 WAV 逐条注册并保存编号参考 WAV，多次调用注册多说话人；失败回滚本次新写参考文件；输出 JSON 含模板列表；`scripts/run_microphone.py` 启动按注册库模板逐条加载参考 WAV 并在日志计数。
+3. 测试与验证：
+   - 更新/新增测试：`tests/test_core_components.py`（多模板识别/cue/v2/v1 兼容）、`tests/test_config_and_audio.py`（新参数默认与非法值）、`tests/test_local_models.py`（runner/后端多参考与转发）、`tests/test_engine_integration.py`（多注册说话人路由与多模板最佳 cue）、新增 `tests/test_voiceprint_store.py`（5 用例：命名碰撞、legacy 回退、0600/重采样、CLI 重复 `--wav`、多模板持久化与失败回滚）；
+   - 全量回归：`python3 -m compileall -q src scripts tests` 通过；`python3 -m pytest -o addopts="" -q` → **137 passed, 4 skipped**（141 收集项）；
+   - 新增 `scripts/verify_multi_voiceprint.py` 与 `artifacts/multi_voiceprint_verification.json`：**5/5 项通过**——`store_contract`、`registry_contract`、`tse_runner_contract`、`engine_contract` 与 `real_local_cpu`（真实 CAM++/WeSep ONNX CPU smoke：spk1 两模板 + spk2 一模板；同人跨音频 cosine=0.667、异人=0.067；单模板跨音频 identify=0.667，加入第二模板后精确匹配=1.0；`cue_for` 选中索引 1；3 条参考加载后 `match_reference` 命中 spk1/spk2；跨音频 match=0.667 > 0.5，异人 cue 拒绝；多参考 TSE SI-SDR -4.02 → 11.58 dB（+15.61 dB））；
+   - 真实 CLI smoke：用 `models/samples` 对 alice 注册两条（speaker1_a/b）、bob 一条（speaker2_a）到临时目录，registry v2 含 alice(2 模板)/bob(1 模板)，3 个参考 WAV 均为 0600；临时目录已删除，未写入仓库。
+4. 文档：新增 `docs/10-multi-voiceprint-enrollment-and-tse.md`；同步 `README.md`、`docs/01`、`docs/03`、`docs/04`（新增 5.4、D-09、测试与产物）、`docs/05`（本节）、`docs/06`。
+5. 边界：真实模型检查仅 CPU 样本语料 smoke，**不代表真实多说话人麦克风/GPU 精度、时延或发布门禁**；`identity_min_score=0.70` 与 `tse_min_cue_similarity=0.50` 需在目标设备真实音频上校准；GPU/真机门禁保持 pending。
+6. 代码推送：使用临时 `GIT_ASKPASS` 与 `git -c http.version=HTTP/1.1 -c http.postBuffer=52428800 push origin main` 推送；临时脚本用后删除，未在仓库/`.git/config` 写入任何 Token。
+

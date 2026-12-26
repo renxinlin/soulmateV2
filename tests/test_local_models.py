@@ -132,6 +132,71 @@ def test_wesep_onnx_runner_reference_bank_and_mismatch() -> None:
         )
 
 
+def test_wesep_runner_multi_voiceprint_reference_matching() -> None:
+    class FakeSession:
+        def __init__(self) -> None:
+            self.runs = []
+
+        def get_inputs(self):
+            return [SimpleNamespace(name="mixture"), SimpleNamespace(name="reference")]
+
+        def run(self, _outputs, feeds):
+            self.runs.append(feeds)
+            return [feeds["mixture"].reshape(-1) * 0.5]
+
+    session = FakeSession()
+    runner = WesepOnnxRunner(model_path="/unused.onnx", session=session)
+    assert runner.min_similarity == 0.5
+    ref_a1 = np.ones(48000, dtype=np.float32) * 0.1
+    ref_a2 = np.ones(48000, dtype=np.float32) * 0.2
+    ref_b = np.ones(48000, dtype=np.float32) * 0.3
+    runner.register_reference(ref_a1, speaker_id="alice", embedding=[1, 0, 0])
+    runner.register_reference(ref_a2, speaker_id="alice", embedding=[0, 1, 0])
+    runner.register_reference(ref_b, speaker_id="bob", embedding=[0, 0, 1])
+    assert runner.reference_count == 3
+    assert runner.reference_speakers() == ["alice", "bob"]
+
+    sid, score = runner.match_reference(np.array([0, 0.98, 0.2], dtype=np.float32))
+    assert sid == "alice" and score > 0.97
+    mix = np.ones(1600, dtype=np.float32) * 0.4
+    out = runner(mix, np.array([0.1, 0.1, 0.99], dtype=np.float32))
+    np.testing.assert_allclose(out, mix * 0.5)
+    assert session.runs[-1]["reference"][0, 0] == pytest.approx(0.3)
+
+    runner(mix, np.array([0.99, 0.1, 0.0], dtype=np.float32))
+    assert session.runs[-1]["reference"][0, 0] == pytest.approx(0.1)
+    with pytest.raises(BackendUnavailableError):
+        runner.match_reference(np.array([-1.0, -1.0, 0.0], dtype=np.float32))
+    with pytest.raises(ValueError):
+        runner.match_reference(np.array([1.0, 0.0], dtype=np.float32))
+    with pytest.raises(ValueError):
+        WesepOnnxRunner(model_path="/unused.onnx", session=session, min_similarity=0.0)
+
+    runner.clear_references()
+    assert runner.reference_count == 0
+    assert runner.reference_speakers() == []
+    with pytest.raises(BackendUnavailableError):
+        runner(mix, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+
+
+def test_wesep_backend_multi_reference_forwarding() -> None:
+    backend = WesepOnlineBsrnnBackend(model_path="/unused.onnx")
+    reference = np.ones(48000, dtype=np.float32) * 0.1
+    backend.register_reference(reference, speaker_id="alice", embedding=[1, 0])
+    backend.register_reference(reference, speaker_id="alice", embedding=[0, 1])
+    backend.register_reference(reference, speaker_id="bob", embedding=[0.7, 0.7])
+    assert backend.reference_count == 3
+    assert backend.reference_speakers() == ["alice", "bob"]
+    sid, score = backend.match_reference(np.array([0, 1], dtype=np.float32))
+    assert sid == "alice" and score == pytest.approx(1.0)
+    backend.clear_references()
+    assert backend.reference_count == 0
+    custom = WesepOnlineBsrnnBackend(runner=lambda a, c: a)
+    assert custom.reference_count == 0
+    with pytest.raises(BackendUnavailableError):
+        custom.register_reference(reference)
+
+
 def test_campplus_feature_extractor_shape(monkeypatch, tmp_path) -> None:
     pytest.importorskip("kaldi_native_fbank")
     from rvi.backends.voiceprint_features import campplus_fbank_features

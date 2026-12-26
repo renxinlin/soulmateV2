@@ -1,0 +1,103 @@
+{
+  "generated_at": "2026-12-26T10:30:05.794416+00:00",
+  "verification_scope": "多声纹注册与 TSE 多参考匹配验证：存储/注册库/runner/引擎契约（确定性仿真）+ 项目本地真实 CAM++/WeSep ONNX CPU smoke（models/samples 语料）；不代表 GPU/真机时延、真实多说话人麦克风场景或发布门禁验收",
+  "environment": {
+    "python": "3.12.16",
+    "platform": "Linux-5.10.134-18.0.15.lifsea8.x86_64-x86_64-with-glibc2.35",
+    "cpu_count": 4
+  },
+  "checks": {
+    "store_contract": {
+      "status": "passed",
+      "elapsed_s": 0.038,
+      "metrics": {
+        "numbered_reference": "alice_1__1cbdf31911__000.wav",
+        "template_count_resolved": 2,
+        "legacy_fallback_index0": true,
+        "file_mode": "0600",
+        "dir_mode": "0700"
+      },
+      "summary": "参考音频编号存储、legacy 回退、0600 权限与 16 kHz 读写契约通过"
+    },
+    "registry_contract": {
+      "status": "passed",
+      "elapsed_s": 0.006,
+      "metrics": {
+        "registry_version": 2,
+        "speaker_count": 2,
+        "alice_templates": 2,
+        "identify_best_template_score": 1.0,
+        "cue_selection_matches_query": true,
+        "legacy_v1_compatible": true
+      },
+      "summary": "注册库多模板识别/最佳模板 cue/JSON v2 持久化与 v1 兼容契约通过"
+    },
+    "tse_runner_contract": {
+      "status": "passed",
+      "elapsed_s": 0.002,
+      "metrics": {
+        "min_cue_similarity": 0.5,
+        "references_registered": 3,
+        "best_speaker_alice": "alice",
+        "best_score_alice": 0.9937,
+        "best_speaker_bob": "bob",
+        "selected_reference_waveform_by_cue": true,
+        "below_threshold_rejected": true,
+        "dimension_mismatch_rejected": true,
+        "backend_forwarding_cleared": true
+      },
+      "summary": "WeSep runner 多参考注册/按 cue 选参考/阈值拒绝/维度校验与后端转发契约通过"
+    },
+    "engine_contract": {
+      "status": "passed",
+      "elapsed_s": 0.088,
+      "metrics": {
+        "overlap_route_reason": "overlap_tse_registry",
+        "source": "tse",
+        "final_speaker_id": "alice",
+        "tse_calls": 1,
+        "cue_vs_selected_template_cosine": 1.0,
+        "cue_vs_other_template_cosine": 0.2672
+      },
+      "summary": "引擎重叠场景从多模板说话人选择最佳模板作为 TSE cue 并完成路由契约通过"
+    },
+    "real_local_cpu": {
+      "status": "passed",
+      "elapsed_s": 5.771,
+      "metrics": {
+        "embedding_dim": 192,
+        "same_speaker_cosine": 0.6667,
+        "different_speaker_cosine": 0.067,
+        "single_template_cross_identify": {
+          "speaker_id": "spk1",
+          "score": 0.6667
+        },
+        "multi_template_exact_identify": {
+          "speaker_id": "spk1",
+          "score": 1.0
+        },
+        "multi_template_cue_selected_index": 1,
+        "reference_count": 3,
+        "reference_speakers": [
+          "spk1",
+          "spk2"
+        ],
+        "cross_utterance_match": {
+          "speaker_id": "spk1",
+          "score": 0.6667
+        },
+        "cross_speaker_cue_rejected": true,
+        "tse_input_seconds": 3.72,
+        "raw_mixture_si_sdr_db": -4.02,
+        "tse_output_si_sdr_db": 11.58,
+        "si_sdr_improvement_db": 15.61,
+        "tse_inference_seconds": 4.86,
+        "elapsed_s": 5.69
+      },
+      "summary": "本地真实 CAM++/WeSep CPU 多声纹 smoke：spk1 两模板 + spk2 一模板，原始/跨音频 cosine=0.667/0.067，多参考 TSE SI-SDR +15.61dB，未注册 cue 拒绝"
+    }
+  },
+  "passed": true,
+  "skipped_checks": [],
+  "boundary": "真实模型检查仅覆盖项目本地样本语料的 CPU 冒烟；身份阈值与 TSE 参考阈值仍需在目标设备真实音频上校准，GPU/真机发布门禁仍为 pending"
+}

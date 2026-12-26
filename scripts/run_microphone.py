@@ -13,9 +13,11 @@ This script is a minimal host adapter for manual/real-device use:
   must provide an aligned ``ref`` chunk and ``tts_active=True`` to
   ``engine.process_chunk`` (see docs/06 section 2/9),
 * speaker identity and TSE target cues require prior voiceprint enrollment /
-  ``register_speaker_reference`` (run ``scripts/enroll_speaker.py`` or pass
-  ``--registry`` to load an existing registry; reference WAVs are loaded from
-  ``<registry dir>/voiceprint_refs``),
+  ``register_speaker_reference`` (run ``scripts/enroll_speaker.py`` one or more
+  times / pass multiple ``--wav`` for one speaker, or load an existing registry
+  via ``--registry``; reference WAVs are loaded from
+  ``<registry dir>/voiceprint_refs`` and support multiple templates per
+  speaker),
 * on CPU-only hosts the model chain cannot keep up with real time (Nemotron
   diarization alone takes 100+ ms per 320 ms chunk); use a GPU for live input
   and preheat ASR/TSE/BSS before relying on latency numbers,
@@ -38,7 +40,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import queue
 import sys
@@ -61,6 +62,10 @@ from rvi.local_runtime import (  # noqa: E402
     register_speaker_reference,
 )
 from rvi.prompts import load_system_prompt  # noqa: E402
+from rvi.voiceprint_store import (  # noqa: E402
+    load_wav,
+    resolve_reference_paths,
+)
 
 DEFAULT_REGISTRY = ROOT / "artifacts" / "voiceprints.json"
 
@@ -69,34 +74,6 @@ def _default_registry_path() -> Path:
     return Path(
         os.environ.get("RVI_VOICEPRINT_REGISTRY", str(DEFAULT_REGISTRY))
     ).expanduser()
-
-
-def _safe_name(speaker_id: str) -> str:
-    cleaned = "".join(
-        ch if (ch.isalnum() or ch in "-_.") else "_" for ch in speaker_id.strip()
-    )
-    return cleaned or "speaker"
-
-
-def _load_wav(path: Path, target_sr: int) -> np.ndarray:
-    import soundfile as sf  # type: ignore
-
-    audio, sample_rate = sf.read(str(path), dtype="float32", always_2d=False)
-    arr = np.asarray(audio, dtype=np.float32)
-    if arr.ndim == 2:
-        arr = arr.mean(axis=1).astype(np.float32)
-    if arr.ndim != 1 or arr.size == 0:
-        raise ValueError(f"invalid reference audio shape {arr.shape}")
-    if not np.all(np.isfinite(arr)):
-        raise ValueError("reference audio contains non-finite samples")
-    if int(sample_rate) != target_sr:
-        from scipy.signal import resample_poly  # type: ignore
-
-        g = math.gcd(int(sample_rate), int(target_sr))
-        arr = resample_poly(
-            arr, int(target_sr) // g, int(sample_rate) // g
-        ).astype(np.float32)
-    return np.ascontiguousarray(arr, dtype=np.float32)
 
 
 def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -353,27 +330,40 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
         profiles = registry.list()
         loaded_refs = 0
+        speakers_with_refs = 0
         for profile in profiles:
-            ref_path = reference_dir / f"{_safe_name(profile.speaker_id)}.wav"
-            if not ref_path.is_file():
-                continue
-            try:
-                ref_audio = _load_wav(ref_path, cfg.sample_rate)
-                register_speaker_reference(
-                    backends,
-                    profile.speaker_id,
-                    ref_audio,
-                    embedding=profile.embedding,
-                )
-                loaded_refs += 1
-            except Exception as exc:
-                print(
-                    f"[声纹] 说话人 {profile.speaker_id!r} 的 TSE 参考加载失败: {exc}",
-                    file=sys.stderr,
-                    flush=True,
-                )
+            templates = profile.embeddings or (profile.embedding,)
+            ref_paths = resolve_reference_paths(
+                reference_dir, profile.speaker_id, len(templates)
+            )
+            speaker_refs = 0
+            for template_index, (template, ref_path) in enumerate(
+                zip(templates, ref_paths)
+            ):
+                if ref_path is None:
+                    continue
+                try:
+                    ref_audio = load_wav(ref_path, cfg.sample_rate)
+                    register_speaker_reference(
+                        backends,
+                        profile.speaker_id,
+                        ref_audio,
+                        embedding=template,
+                    )
+                    loaded_refs += 1
+                    speaker_refs += 1
+                except Exception as exc:
+                    print(
+                        f"[声纹] 说话人 {profile.speaker_id!r} 的 TSE 参考"
+                        f" #{template_index} 加载失败 ({ref_path}): {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            if speaker_refs:
+                speakers_with_refs += 1
         print(
-            f"[声纹] 已加载 {len(profiles)} 个说话人（TSE 参考 {loaded_refs} 个）："
+            f"[声纹] 已加载 {len(profiles)} 个说话人（TSE 参考 {loaded_refs} 条，"
+            f"覆盖 {speakers_with_refs} 个说话人）："
             + ", ".join(p.speaker_id for p in profiles),
             file=sys.stderr,
             flush=True,

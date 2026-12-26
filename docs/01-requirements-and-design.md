@@ -99,10 +99,12 @@
 
 ### FR-05 声纹注册与识别（P0）
 
-- 显式注册 API：`registry.enroll(speaker_id, audio, echo_active=False, overlap=False)`；重复注册同一 `speaker_id` 时按登记次数（`count`）加权合并模板，每次成功注册权重为 1。
+- 显式注册 API：`registry.enroll(speaker_id, audio, echo_active=False, overlap=False)`；同一 `speaker_id` 可多次注册多条声纹模板：`VoiceProfile.embeddings` 逐条保留归一化模板，`embedding` 仍为按登记次数（`count`）加权的聚合质心，以兼容旧调用方；每次成功注册权重为 1。
+- 多说话人：不同 `speaker_id` 各自维护模板列表；注册脚本 `scripts/enroll_speaker.py` 支持同一说话人重复传入 `--wav` 注册多条模板，多次调用可为多个说话人注册。
 - 质量门控：时长 >= `voiceprint_min_enroll_ms`（默认 1.5 s）、RMS 不低于下限、`echo_active=False`、`overlap=False`；否则抛出 `EnrollmentRejected` 并说明原因。
-- 识别：余弦相似度 top-1 与 top-2 margin 双阈值；空库或未命中返回 `matched=False`。
-- 注册库支持内存和 JSON 文件持久化；保存文件权限强制 `0600`，支持删除、列出、加载。
+- 识别：对每个说话人取其模板与查询向量的最大余弦，再计算 top-1 与 top-2 margin 双阈值；空库或未命中返回 `matched=False`。
+- TSE cue 选择：`registry.cue_for(speaker_id, query)` 在查询向量有效且维度一致时返回与该查询最相近的已注册模板，否则回退首个模板（用于多模板说话人的目标线索选择）。
+- 注册库支持内存和 JSON 文件持久化；当前保存 schema 为 `version: 2`（每个 profile 含 `embedding` 聚合质心、`embeddings` 模板列表与 `count`），加载向后兼容 `version: 1`（按单模板处理）；保存文件权限强制 `0600`，支持删除、列出、加载与按 count 加权合并且模板列表拼接。
 - 引擎只在“单槽位活跃且非回声风险”的连续至少 `voiceprint_evidence_ms`（默认 600 ms）音频上提取 evidence；不使用重叠音频、纯回声帧或 TSE/BSS 输出更新注册库。
 
 ### FR-06 重叠检测与路由（P0）
@@ -114,7 +116,7 @@
   - `dominant_slot = 帧内各槽位概率和最大者`。
 - 路由规则（互斥）：
   1. **RAW**：非重叠 → 原始 AEC 输出送 ASR；
-  2. **TSE**：重叠 + `tse_enabled` + 存在目标线索 → 目标线索 = 已注册模板（若启用）否则 track 累积 embedding → TSE 输出送 ASR；
+  2. **TSE**：重叠 + `tse_enabled` + 存在目标线索 → 目标线索 = 已注册说话人按当前 track embedding 选出的最佳模板（`registry.cue_for(speaker_id, query=track.embedding)`，若启用）否则 track 累积 embedding → TSE 输出送 ASR；
   3. **RAW_DEGRADED + 异步 BSS**：重叠但没有目标线索、TSE 关闭、或 TSE 执行失败 → 主路用原始音频给主导说话人做快速转写（`degraded=True`），同时若 BSS 可用则提交异步任务；
   4. BSS 不可用或关闭时，第 3 条仅保留 `degraded=True` 的快速结果。
 - 若 utterance 无重叠但尚无 track cue 且语音时长足够，可从该整段干净单人语音补提一次 evidence，再进入路由。
@@ -124,6 +126,8 @@
 - 接口：`tse.extract(audio, target_cue, sample_rate) -> np.ndarray`。
 - 仅当目标 cue 非空且范数有效时调用；输出长度必须与输入一致。
 - TSE 抛异常时不得中断主流程：回退 RAW_DEGRADED，并提交 BSS（若可用），计数 `tse_errors`。
+- 多参考匹配：`register_reference(audio, speaker_id, embedding)` 可对同一 `speaker_id` 重复注册多条参考音频，runner 在全部参考中按 cue 余弦选最佳参考；余弦低于 `min_cue_similarity` 时 fail-closed 抛 `BackendUnavailableError` 由引擎回退 BSS。`EngineConfig.tse_min_cue_similarity` 默认 0.50（本地 CAM++ 样本实测同人跨音频 0.667、异人 0.067；上线前需按目标设备校准）。
+- 参考音频持久化：`artifacts/voiceprint_refs/<safe_speaker>__<sha1(speaker_id)[:10]>__<idx:03d>.wav`（0600，原子写），index 0 兼容旧布局 `<safe_speaker>.wav`；`resolve_reference_paths` 按模板顺序解析，`run_microphone.py` 启动时按注册库每个模板逐一注册 TSE 参考。
 - 真实部署提供 `WesepOnlineBsrnnBackend(runner=...)`：校验 cue/音频规格并调用外部导出的流式推理 runner；未配置 runner 时抛出 `BackendUnavailableError`。仓库当前为研究预览，不承诺开箱生产可用。
 
 ### FR-08 异步 BSS 与修订（P1）
@@ -259,6 +263,7 @@ MIC 16 kHz ──► AudioRingBuffer ──► AEC + 残余回声/回声状态 �
 | `overlap_ratio_threshold` / `min_overlap_ms` | 0.15 / 160 | 重叠判定 |
 | `voiceprint_evidence_ms` / `voiceprint_min_enroll_ms` | 600 / 1500 | 声纹证据/注册最小时长 |
 | `identity_min_score` / `identity_min_margin` | 0.70 / 0.08 | 身份匹配双阈值 |
+| `tse_min_cue_similarity` | 0.50 | TSE 参考匹配最低余弦（低于则拒绝并回退） |
 | `ring_seconds` / `diar_history_s` | 30 / 60 | 有界历史 |
 | `echo_tail_ms` | 200 | TTS 结束后的回声尾部门控 |
 | `bss_queue_size` / `bss_max_sources` | 8 / 2 | 异步 BSS 队列与源上限 |
@@ -332,7 +337,7 @@ process_chunk(mic, ref, tts_active):
 ```text
 summary = diar_summary(speech_start, last_speech_end)
 if single_speaker and track has no cue and duration >= evidence_ms: 补提 evidence
-cue = registry[tracks.canonical].embedding or track.embedding
+cue = registry.cue_for(tracks.canonical, query=track.embedding) or track.embedding
 route = RAW if not overlap
         TSE if overlap and tse_enabled and cue
         RAW_DEGRADED (+ enqueue BSS) otherwise

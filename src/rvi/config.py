@@ -55,6 +55,7 @@ class EngineConfig:
     identity_min_score: float = 0.70
     identity_min_margin: float = 0.08
     tse_use_enrolled_cue: bool = True
+    tse_min_cue_similarity: float = 0.50
     voiceprint_min_rms: float = 1e-4
 
     # Echo handling
@@ -116,7 +117,12 @@ class EngineConfig:
             )
         if self.max_utterance_ms < self.min_speech_ms:
             raise ValueError("max_utterance_ms must be >= min_speech_ms")
-        for name in ("diar_active_threshold", "overlap_ratio_threshold", "identity_min_score"):
+        for name in (
+            "diar_active_threshold",
+            "overlap_ratio_threshold",
+            "identity_min_score",
+            "tse_min_cue_similarity",
+        ):
             value = getattr(self, name)
             if not (0.0 < value <= 1.0):
                 raise ValueError(f"{name} must be in (0, 1]")
