@@ -42,7 +42,7 @@ python3 scripts/download_models.py --release --only vad
 - 脚本通过公开 GitHub API 解析 Release 资产，按 `SHA256SUMS` 校验后安全解压到 `models/`，随后执行与本地一致的大小/SHA-256 完整性校验；`--release-repo`、`--release-tag` 可覆盖默认仓库/tag。
 - 许可提示：Release 资产保留各模型原始 `README.md` / `LICENSE`；WeSep TSE 权重再分发许可仍未确认（见其 `THIRD_PARTY_NOTICES`），发布/使用前需复核。
 
-依赖（真实模型可选组 `pip install -e ".[real]"` 已补充）：`torch`、`torchaudio`、`funasr`、`modelscope`、`transformers`、`accelerate`、`onnxruntime`、`kaldi-native-fbank`、`soundfile`、`sentencepiece`、`einops`、`rotary-embedding-torch==0.8.3`、`torchinfo`、`psutil`。当前环境为 Python 3.12.16、4 CPU、无 GPU。
+依赖（真实模型可选组 `pip install -e ".[real]"` 已补充）：`torch`、`torchaudio`、`funasr`、`modelscope`、`transformers`、`accelerate`、`onnxruntime`、`kaldi-native-fbank`、`soundfile`、`sentencepiece`、`einops`、`rotary-embedding-torch==0.8.3`、`torchinfo`、`psutil`、`sounddevice`。当前环境为 Python 3.12.16、4 CPU、无 GPU。
 
 ## 3. 代码接入方式
 

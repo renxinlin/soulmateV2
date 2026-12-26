@@ -26,6 +26,10 @@ python3 scripts/verify_local_models.py
 # 端到端说话场景延时验证（6 个场景，真实权重，子进程隔离；生成 artifacts/e2e_latency_report.json）
 python3 scripts/e2e_latency_report.py
 
+# 实时麦克风端到端运行（需 sounddevice / PortAudio 与音频输入设备）
+python3 scripts/run_microphone.py --list-devices
+python3 scripts/run_microphone.py --input-device 0
+
 # 环境探测（输出 JSON）
 python3 scripts/probe_env.py
 
@@ -91,7 +95,8 @@ robot_voice_input/
 │   ├── benchmark_stream.py
 │   ├── download_models.py                 # 幂等下载/校验模型（上游或 GitHub Release）+ 生成 MANIFEST.json
 │   ├── verify_local_models.py             # 本地模型真实权重 CPU smoke 验证
-│   └── e2e_latency_report.py              # 端到端说话场景延时验证（6 场景，真实权重）
+│   ├── e2e_latency_report.py              # 端到端说话场景延时验证（6 场景，真实权重）
+│   └── run_microphone.py                  # 实时麦克风宿主入口（sounddevice，20 ms chunk）
 ├── models/                                # 本地模型权重（2.15 GB，gitignore；MANIFEST.json）
 ├── tests/                                 # pytest：单元、合约、集成、本地模型路径/离线加载
 ├── artifacts/                             # 验证产物（env/coverage/demo/benchmark/local_models_verification/e2e_latency_report）

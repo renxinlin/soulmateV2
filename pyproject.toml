@@ -30,6 +30,7 @@ real = [
   "rotary-embedding-torch==0.8.3",
   "torchinfo",
   "psutil>=5.9",
+  "sounddevice>=0.4",
 ]
 
 [tool.setuptools.packages.find]
