@@ -29,6 +29,7 @@ real = [
   "einops",
   "rotary-embedding-torch==0.8.3",
   "torchinfo",
+  "psutil>=5.9",
 ]
 
 [tool.setuptools.packages.find]

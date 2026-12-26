@@ -69,9 +69,11 @@ def _load_sample(name: str) -> Any:
 
 
 def _rms_mb() -> float:
-    import resource
+    import psutil
 
-    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1)
+    info = psutil.Process().memory_info()
+    rss = getattr(info, "peak_wset", info.rss)
+    return round(float(rss) / (1024.0 * 1024.0), 1)
 
 
 def _cosine(a: Any, b: Any) -> float:
