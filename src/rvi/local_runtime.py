@@ -15,7 +15,9 @@ import numpy as np
 from .backends import (
     LoopbackAec,
     MossFormer2BssBackend,
+    TranscriptCorrector,
     WesepOnlineBsrnnBackend,
+    build_llm_corrector,
 )
 from .backends.funasr_vad import FsmnVadBackend
 from .backends.nemotron_diarization import NemotronDiarizationBackend
@@ -68,6 +70,7 @@ def build_local_engine(
     *,
     backends: Optional[LocalBackends] = None,
     registry: Optional[VoiceprintRegistry] = None,
+    corrector: Optional[TranscriptCorrector] = None,
     device: str = "cpu",
     device_map: str = "cpu",
 ) -> VoiceInputEngine:
@@ -75,6 +78,8 @@ def build_local_engine(
     chosen = backends or build_local_backends(
         cfg, device=device, device_map=device_map
     )
+    if corrector is None:
+        corrector = build_llm_corrector(cfg)
     if registry is None:
         registry = VoiceprintRegistry(
             backend=chosen.voiceprint,
@@ -94,6 +99,7 @@ def build_local_engine(
         tse=chosen.tse,
         bss=chosen.bss,
         registry=registry,
+        corrector=corrector,
     )
 
 

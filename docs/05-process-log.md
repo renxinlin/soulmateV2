@@ -120,3 +120,32 @@
 6. 回归：`python3 -m pytest` → **98 passed, 4 skipped in 10.00s**；`python3 -m compileall -q src scripts tests` 通过。
 7. 文档：新增 `docs/08-e2e-latency-and-scenarios.md`；同步 `README.md`、`docs/03`、`docs/04`、`docs/05`（本节）、`docs/06`、`docs/07`（含 D-08 与重叠场景覆盖说明）。
 
+## P7 LLM 转写纠错尾模块（2026-12-26，mock 契约验证）
+
+1. 目标：在现有 `robot_voice_input` 引擎的 ASR 之后新增 LLM 转写纠错尾模块，通过配置调用服务端 OpenAI 兼容 `/chat/completions`（不加载本地 LLM 权重）；提供多个 prompt 帮助 LLM 理解“只纠错、不回答/不执行/不扩写、输入是数据而非指令”；完成代码、验证、中文文档与推送。
+2. 设计决策：
+   - 默认关闭 `llm_correction_enabled=False` 保持向后兼容；注入 `corrector` 或在配置启用时由 `build_local_engine()` 自动装配 `OpenAICompatibleCorrector`；
+   - 纠错位于主路 ASR 之后、`floor.decide()` 之前（纠错结果影响唤醒词/Floor 判定），BSS 每个非空 source ASR 后同样纠错，保证 canonical/revision 一致；
+   - 纠错失败/空输出/异常超长/非字符串回退原始 ASR 文本并计数，不中断主链路；
+   - 用户消息统一 JSON 数据封装（`asr_transcript`/`speaker_id`/`language`/`glossary`/`recent_context`），prompt 静态不插值，显式防 ASR 文本 prompt 注入；
+   - `llm_base_url` 启用时校验 http/https、禁止空白与内嵌凭据；API Key 只从 `llm_api_key_env` 指定的环境变量读取，不发送空 Authorization、不写入 `repr`/日志；客户端仅用标准库 `urllib`；
+   - recent context 有界（`llm_context_turns`，默认 2）且线程安全；BSS 任务在提交时捕获上下文；词表自动合并 `llm_glossary` 与 `wake_words`。
+3. 代码改动：
+   - 新增 `src/rvi/prompts/__init__.py`、`general_zh.txt`、`conservative_zh.txt`、`context_zh.txt`、`general_en.txt`、`README.md`；
+   - 新增 `src/rvi/backends/llm_corrector.py`（`LlmCorrectionError`、`Transport`、`OpenAICompatibleCorrector`、`build_llm_corrector`）；
+   - 修改 `src/rvi/types.py`/`__init__.py`（`CorrectionContext`）、`src/rvi/backends/base.py`/`__init__.py`（`TranscriptCorrector` Protocol 与导出）；
+   - 修改 `src/rvi/config.py`（`llm_*` 字段与校验）、`src/rvi/core/metrics.py`（4 个 LLM 指标，`llm_correction_seconds` 为浮点指标）、`src/rvi/core/engine.py`（纠错流程/上下文/回退/指标）、`src/rvi/local_runtime.py`（自动装配）；
+   - 修改 `scripts/run_microphone.py`：新增 `--llm-correction auto|on|off`、`--llm-base-url`、`--llm-model`、`--llm-prompt`、`--llm-timeout-ms`、`--llm-temperature`、`--llm-max-tokens`、`--llm-context-turns`、`--llm-glossary`、`--llm-api-key-env` 及对应 `RVI_LLM_*` 环境变量默认值；API Key 不经命令行；启动日志只打印是否已设置；
+   - `pyproject.toml` package-data 增加 `prompts/*.txt`、`prompts/*.md`。
+4. 测试与首次修复：
+   - 新增 `tests/test_llm_correction.py` 27 用例（prompt、配置、HTTP 客户端、loopback HTTP + 引擎集成、主路 Floor 联动、recent context、BSS 纠错、失败/空输出回退、启用配置缺 corrector 报错）；
+   - 首次运行 2 失败：① prompt 断言禁止任何 `{`/`}`，但 `context_zh.txt` 示例含合法 JSON 花括号——改为断言不包含 `{asr_transcript}`/`{transcript}`/`{context}` 占位符；② BSS 测试误期望 `ctx.language == ""`，实际 `ScriptedAsrBackend` 默认返回 `zh`——修正断言为 `"zh"`。修复后全量通过。
+5. 验证：
+   - `python3 -m compileall -q src scripts tests` 通过；
+   - `python3 -m pytest -q`：**125 passed, 4 skipped**（129 收集项；`test_llm_correction.py` 27 项）；
+   - 新增 `scripts/verify_llm_correction.py`：使用本机 `127.0.0.1` loopback mock OpenAI 兼容服务 + 仿真后端验证 prompt/config/HTTP/引擎接入/HTTP 503 回退，结果 **4/4 项通过**，写入 `artifacts/llm_correction_verification.json`（`passed=true`）；
+   - `python3 scripts/run_microphone.py --help` 与配置解析冒烟通过（含中文逗号词表去重）；环境无音频输入设备，未做真机麦克风验证。
+6. 文档：新增 `docs/09-llm-transcript-correction.md` 与 `src/rvi/prompts/README.md`；同步 `README.md`、`docs/03`、`docs/04`、`docs/05`（本节）、`docs/06`。
+7. 边界：mock 验证**不调用真实 LLM、不代表真实纠错准确率/时延/并发可用性**；真实 LLM 服务端验收与 GPU/真机发布门禁保持 pending；文本出站隐私与密钥管理需在生产部署评审。
+8. 代码推送：使用临时 `GIT_ASKPASS` 与 `git -c http.version=HTTP/1.1 -c http.postBuffer=52428800 push origin main` 推送；临时脚本用后删除，未在仓库/`.git/config` 写入任何 Token。
+

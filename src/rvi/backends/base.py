@@ -10,6 +10,7 @@ from ..types import (
     AecResult,
     AsrResult,
     BssSource,
+    CorrectionContext,
     DiarizationResult,
     VadFrame,
 )
@@ -97,12 +98,20 @@ class AsrBackend(Protocol):
     ) -> AsrResult: ...
 
 
+@runtime_checkable
+class TranscriptCorrector(Protocol):
+    """Optional tail module applied to ASR text before floor/arbitration."""
+
+    def correct(self, text: str, context: CorrectionContext) -> str: ...
+
+
 __all__ = [
     "AecBackend",
     "AsrBackend",
     "BackendUnavailableError",
     "BssBackend",
     "DiarizationBackend",
+    "TranscriptCorrector",
     "TseBackend",
     "VadBackend",
     "VoiceprintBackend",

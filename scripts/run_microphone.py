@@ -18,7 +18,10 @@ This script is a minimal host adapter for manual/real-device use:
   ``<registry dir>/voiceprint_refs``),
 * on CPU-only hosts the model chain cannot keep up with real time (Nemotron
   diarization alone takes 100+ ms per 320 ms chunk); use a GPU for live input
-  and preheat ASR/TSE/BSS before relying on latency numbers.
+  and preheat ASR/TSE/BSS before relying on latency numbers,
+* optional post-ASR LLM correction is configured via ``--llm-*`` flags or
+  ``RVI_LLM_*`` environment variables (server-side OpenAI-compatible
+  ``/chat/completions`` endpoint; no local LLM weights are loaded).
 
 Usage::
 
@@ -27,6 +30,8 @@ Usage::
     python3 scripts/run_microphone.py --input-device 0 --duration 10
     python3 scripts/run_microphone.py --device cuda:0 --device-map cuda:0
     python3 scripts/run_microphone.py --registry artifacts/voiceprints.json
+    python3 scripts/run_microphone.py --llm-base-url http://127.0.0.1:8000/v1 \
+        --llm-model qwen-chat --llm-prompt context_zh --llm-glossary 小伴,空调
 """
 
 from __future__ import annotations
@@ -39,7 +44,7 @@ import queue
 import sys
 import time
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
 
 import numpy as np
 
@@ -55,6 +60,7 @@ from rvi.local_runtime import (  # noqa: E402
     build_local_engine,
     register_speaker_reference,
 )
+from rvi.prompts import load_system_prompt  # noqa: E402
 
 DEFAULT_REGISTRY = ROOT / "artifacts" / "voiceprints.json"
 
@@ -146,7 +152,145 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         default=None,
         help="TSE 参考音频目录（默认 <registry 所在目录>/voiceprint_refs）",
     )
+    parser.add_argument(
+        "--llm-correction",
+        dest="llm_mode",
+        choices=("auto", "on", "off"),
+        default=os.environ.get("RVI_LLM_CORRECTION", "auto"),
+        help=(
+            "LLM 转写纠错开关：auto 在提供 base-url/model 时启用，on 强制启用，"
+            "off 关闭（默认 $RVI_LLM_CORRECTION 或 auto）"
+        ),
+    )
+    parser.add_argument(
+        "--llm-base-url",
+        default=os.environ.get("RVI_LLM_BASE_URL", ""),
+        help=(
+            "OpenAI 兼容服务端根地址，如 http://127.0.0.1:8000/v1"
+            "（默认 $RVI_LLM_BASE_URL）"
+        ),
+    )
+    parser.add_argument(
+        "--llm-model",
+        default=os.environ.get("RVI_LLM_MODEL", ""),
+        help="服务端模型名（默认 $RVI_LLM_MODEL）",
+    )
+    parser.add_argument(
+        "--llm-prompt",
+        default=os.environ.get("RVI_LLM_PROMPT", "general_zh"),
+        help=(
+            "内置提示词 profile：general_zh/conservative_zh/context_zh/general_en"
+            "（默认 $RVI_LLM_PROMPT 或 general_zh）"
+        ),
+    )
+    parser.add_argument(
+        "--llm-timeout-ms",
+        type=int,
+        default=os.environ.get("RVI_LLM_TIMEOUT_MS", "1500"),
+        help="单次纠错 HTTP 超时毫秒数（默认 $RVI_LLM_TIMEOUT_MS 或 1500）",
+    )
+    parser.add_argument(
+        "--llm-temperature",
+        type=float,
+        default=os.environ.get("RVI_LLM_TEMPERATURE", "0.0"),
+        help="采样温度，默认 0.0（默认 $RVI_LLM_TEMPERATURE）",
+    )
+    parser.add_argument(
+        "--llm-max-tokens",
+        type=int,
+        default=os.environ.get("RVI_LLM_MAX_TOKENS", "256"),
+        help="最大输出 token 数（默认 $RVI_LLM_MAX_TOKENS 或 256）",
+    )
+    parser.add_argument(
+        "--llm-context-turns",
+        type=int,
+        default=os.environ.get("RVI_LLM_CONTEXT_TURNS", "2"),
+        help="随请求携带的最近已确认转写轮数，0 关闭（默认 2）",
+    )
+    parser.add_argument(
+        "--llm-glossary",
+        default=os.environ.get("RVI_LLM_GLOSSARY", ""),
+        help="领域词表，逗号分隔，如 '小伴,空调'（默认 $RVI_LLM_GLOSSARY）",
+    )
+    parser.add_argument(
+        "--llm-api-key-env",
+        default=os.environ.get("RVI_LLM_API_KEY_ENV", "RVI_LLM_API_KEY"),
+        help=(
+            "保存服务端 API Key 的环境变量名（只读取该变量，不通过命令行传 key；"
+            "默认 $RVI_LLM_API_KEY_ENV 或 RVI_LLM_API_KEY）"
+        ),
+    )
     return parser.parse_args(argv)
+
+
+def _split_glossary(raw: str) -> Tuple[str, ...]:
+    cleaned = str(raw or "").replace("，", ",")
+    return tuple(
+        dict.fromkeys(
+            item.strip() for item in cleaned.split(",") if item.strip()
+        )
+    )
+
+
+def _build_engine_config(args: argparse.Namespace) -> EngineConfig:
+    mode = str(args.llm_mode or "auto").strip().lower()
+    if mode not in ("auto", "on", "off"):
+        raise ValueError("--llm-correction 必须为 auto/on/off")
+    base_url = str(args.llm_base_url or "").strip()
+    model = str(args.llm_model or "").strip()
+    if mode == "off":
+        enabled = False
+    elif mode == "on":
+        if not base_url or not model:
+            raise ValueError("--llm-correction on 需要同时提供 --llm-base-url 与 --llm-model")
+        enabled = True
+    else:
+        if bool(base_url) != bool(model):
+            raise ValueError(
+                "--llm-base-url 与 --llm-model 必须同时提供才会启用 LLM 纠错"
+            )
+        enabled = bool(base_url and model)
+    cfg = EngineConfig(
+        llm_correction_enabled=enabled,
+        llm_base_url=base_url,
+        llm_model=model,
+        llm_api_key_env=str(args.llm_api_key_env or "").strip(),
+        llm_timeout_ms=args.llm_timeout_ms,
+        llm_prompt=str(args.llm_prompt or "").strip(),
+        llm_temperature=args.llm_temperature,
+        llm_max_tokens=args.llm_max_tokens,
+        llm_context_turns=args.llm_context_turns,
+        llm_glossary=_split_glossary(args.llm_glossary),
+    )
+    if cfg.llm_correction_enabled:
+        load_system_prompt(cfg.llm_prompt)
+    return cfg
+
+
+def _log_llm_status(cfg: EngineConfig) -> None:
+    if not cfg.llm_correction_enabled:
+        print(
+            "[LLM] 转写纠错未启用；可用 --llm-base-url/--llm-model 或 "
+            "$RVI_LLM_BASE_URL/$RVI_LLM_MODEL 开启",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    env_name = cfg.llm_api_key_env
+    key_state = (
+        f"{env_name}={'已设置' if os.environ.get(env_name) else '未设置'}"
+        if env_name
+        else "未指定 API Key 环境变量"
+    )
+    print(
+        f"[LLM] 转写纠错已启用：base_url={cfg.llm_base_url} "
+        f"model={cfg.llm_model} prompt={cfg.llm_prompt} "
+        f"timeout_ms={cfg.llm_timeout_ms} "
+        f"context_turns={cfg.llm_context_turns} "
+        f"glossary_terms={len(cfg.llm_glossary)} api_key={key_state}",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def _emit(events: List[Any]) -> None:
@@ -169,7 +313,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(sd.query_devices())
         return 0
 
-    cfg = EngineConfig()
+    try:
+        cfg = _build_engine_config(args)
+    except ValueError as exc:
+        print(f"LLM 配置错误: {exc}", file=sys.stderr)
+        return 2
+    _log_llm_status(cfg)
     chunk_samples = cfg.sample_rate * cfg.process_ms // 1000
     if chunk_samples <= 0:
         raise RuntimeError(f"invalid engine chunk size: {chunk_samples}")

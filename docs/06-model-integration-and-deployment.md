@@ -1,8 +1,8 @@
 # 真实模型接入与部署说明
 
-- 版本：v1.2（2026-12-24）
-- 适用范围：将 `src/rvi` 的无模型编排引擎接入真实 FSMN-VAD / Nemotron-3-Diarization / WeSep Online BSRNN / MossFormer2 / SenseVoiceSmall / 声纹 ONNX / 真机 AEC 时的集成方式、线程模型、资源约束与发布门禁。
-- 重要声明：2026-12-24 已将全部模型权重下载到项目 `models/`，所有模型后端默认离线加载项目本地权重，并在当前 4 核 CPU 环境完成真实权重推理 smoke 验证（详见 `docs/07-local-models-and-verification.md` 与 `artifacts/local_models_verification.json`）以及端到端说话场景延时验证（6/6 场景通过，详见 `docs/08-e2e-latency-and-scenarios.md` 与 `artifacts/e2e_latency_report.json`）。上述验证仅覆盖 CPU 短样例，**不代表 GPU/真机精度、时延、显存与发布门禁验收**；`docs/06` 第 8 节门禁仍为 pending，严禁以 CPU 实测、smoke 或仿真结果替代。
+- 版本：v1.3（2026-12-26）
+- 适用范围：将 `src/rvi` 的无模型编排引擎接入真实 FSMN-VAD / Nemotron-3-Diarization / WeSep Online BSRNN / MossFormer2 / SenseVoiceSmall / 声纹 ONNX / 真机 AEC 时的集成方式、线程模型、资源约束与发布门禁；以及可选的服务端 LLM 转写纠错尾模块配置。
+- 重要声明：2026-12-24 已将全部模型权重下载到项目 `models/`，所有模型后端默认离线加载项目本地权重，并在当前 4 核 CPU 环境完成真实权重推理 smoke 验证（详见 `docs/07-local-models-and-verification.md` 与 `artifacts/local_models_verification.json`）以及端到端说话场景延时验证（6/6 场景通过，详见 `docs/08-e2e-latency-and-scenarios.md` 与 `artifacts/e2e_latency_report.json`）。2026-12-26 新增服务端 LLM 转写纠错尾模块，仅完成 loopback mock 契约验证（`docs/09`、`artifacts/llm_correction_verification.json`），**未调用真实 LLM**。上述验证仅覆盖 CPU 短样例/模拟契约，**不代表 GPU/真机精度、时延、显存与发布门禁验收**；本文件第 8 节门禁仍为 pending，严禁以 CPU 实测、smoke 或仿真结果替代。
 - 离线加载约定：权重目录由 `rvi.models` 统一解析，默认 `<project>/models`，可用 `RVI_MODELS_DIR` 覆盖；缺失时后端抛出 `BackendUnavailableError` 并提示运行 `python3 scripts/download_models.py`，不自动联网下载。适配器合约测试（`tests/test_real_adapters.py` 等）仍使用注入 fake model/processor/session，不冒充真实推理。
 
 ## 1. 模块与真实后端映射
@@ -16,6 +16,7 @@
 | TSE | `TseBackend` | `WesepOnlineBsrnnBackend` | 外部导出 runner（WeSep 研究预览） | GPU |
 | BSS | `BssBackend` | `MossFormer2BssBackend` | 外部导出 runner（ClearerVoice-Studio） | GPU（异步） |
 | ASR | `AsrBackend` | `SenseVoiceAsrBackend` | `funasr`、`torch`、`torchaudio` | GPU（分段推理） |
+| LLM 转写纠错（可选尾部） | `TranscriptCorrector` | `OpenAICompatibleCorrector`（服务端 OpenAI 兼容接口） | 仅标准库 `urllib`；不加载本地 LLM 权重 | 服务端（配置调用） |
 
 依赖安装基线：
 
@@ -186,7 +187,16 @@ asr = SenseVoiceAsrBackend(          # 默认从 <project>/models/asr/sensevoice
 - 首次模型加载会发生在第一块音频处理时。上线前预热：启动后先用一个临时 engine 送入 2 s 静音（覆盖 ≥ 200 ms VAD chunk、≥ 1 个 diar chunk、1 次 dummy ASR/TSE/BSS 自检），丢弃事件后再接入真实麦克风，避免开场数秒卡顿。TSE/BSS 预热需直接调用一次 runner 或处理一段合成/静音音频。
 - 音频采集线程只做缓冲与 `process_chunk`；事件分发（对话管理、TTS 停止、日志）放到独立线程/队列，避免阻塞 20 ms 节拍。
 
-## 8. 发布门禁（GPU/真机，当前全部 pending）
+### 7.2 LLM 转写纠错尾模块（可选，服务端）
+
+- 位置：主路 ASR 之后、Floor/仲裁之前；BSS 每个非空 source ASR 后同样纠错；主路与修订文本一致。默认关闭（`llm_correction_enabled=False`），启用方式详见 `docs/09-llm-transcript-correction.md`。
+- 配置：`EngineConfig` 的 `llm_correction_enabled / llm_base_url / llm_model / llm_api_key_env / llm_timeout_ms / llm_prompt / llm_temperature / llm_max_tokens / llm_context_turns / llm_glossary`；`build_local_engine()` 在启用时自动构建并注入 `OpenAICompatibleCorrector`；麦克风入口可用 `--llm-*` 或 `RVI_LLM_*`。
+- 协议：OpenAI 兼容 `POST {llm_base_url}/chat/completions`（`base_url` 已含 `/chat/completions` 时不重复拼接）；模型由 `llm_model` 指定；只发送文本/meta，不发送音频；API Key 仅从 `llm_api_key_env` 指定环境变量读取（未设置时不发 `Authorization`），禁止 URL 内嵌凭据，不打印 key。
+- Prompt：内置 `general_zh`（默认）、`conservative_zh`、`context_zh`、`general_en`，位于 `src/rvi/prompts/`；用户消息 JSON 封装并显式防 prompt 注入，只要求纠错、不回答/不执行/不扩写。
+- 失败语义：超时、HTTP 错误、非法响应、空输出、非字符串或异常超长输出均回退原始 ASR 文本，`llm_correction_errors` 计数，不中断主链路与 BSS 修订。
+- 时延注意：纠错是主路同步步骤，受 `llm_timeout_ms`（默认 1500 ms）限制；启用前必须将真实服务端 P95 时延纳入端到端延迟预算，并验证 BSS 工作线程并发调用时的服务端容量。真实 LLM 服务端效果/时延/并发/出站合规验收 pending（见 8.1 节）。
+
+## 8. 发布门禁（GPU/真机/真实 LLM 服务，当前全部 pending）
 
 以下阈值为**建议的发布阻断门禁**，必须在目标硬件与内部真机测试集上实测并写入验收记录；本环境不得填写“通过”。阈值可依据产品指标评审调整，但调整需留档。
 
@@ -214,7 +224,10 @@ asr = SenseVoiceAsrBackend(          # 默认从 <project>/models/asr/sensevoice
 | 端到端 | 用户停止说话 → `turn.final` P95 | ≤ 1.5 s（含 500 ms 端点静音、100 ms post-roll、diar 与 ASR） | pending（CPU 参考见 `docs/08`：预热单说话人 1.555 s，冷启动/TSE/BSS 更高，不构成通过） |
 | 端到端 | 近端打断 → `barge_in.candidate` P95 | ≤ 300 ms（含 VAD 200 ms 分块延迟） | pending（CPU 参考见 `docs/08`：500 ms，超阈值，需真机/优化） |
 | 端到端 | 8 小时连续运行稳定性 | 无崩溃；内存增长 ≤ 5%；`bss_dropped_jobs` 占比 < 0.5% | pending |
+| LLM 转写纠错 | 真实服务端领域测试集纠错收益 / 误改率（相对 ASR 原文 CER/WER 与人工核对） | 按产品评审设定，建议纠错收益 ≥ 10% 且误改率受控 | pending 真实 LLM 服务端（当前仅 loopback mock 契约验证） |
+| LLM 转写纠错 | 单次纠错 P50/P95 时延、超时率、失败回退率、并发稳定性 | 纳入端到端延迟预算；失败回退不影响主链路 | pending 真实 LLM 服务端 |
 | 隐私 | 声纹文件权限 / 加密 / 删除 | 0600 + 生产加密 + 删除验证通过 | 部分本环境已验证，加密待接入 |
+| 隐私（LLM） | 文本出站范围、日志脱敏、密钥管理与网络隔离 | 出站字段/留存/脱敏评审通过；密钥仅环境变量/密钥管理注入 | 部分本环境已验证（无 key 泄露），生产待接入 |
 
 ### 8.2 必须记录的真实环境指标
 
@@ -223,8 +236,9 @@ asr = SenseVoiceAsrBackend(          # 默认从 <project>/models/asr/sensevoice
 - CPU 参考记录（2026-12-24，不替代上述目标硬件记录）：`docs/08-e2e-latency-and-scenarios.md` 与 `artifacts/e2e_latency_report.json`（4 CPU 无 GPU；端点音频延迟 1078–1485 ms、热 ASR 477 ms、TSE 热终结 5632 ms、BSS 异步 41.7 s、打断 500 ms、峰值 RSS 3.7 GB；各场景子进程冷启动）；
 - 真实录制数据集的采样条件（近场/远场、混响、噪声、重叠比例）与标注规范；
 - 声纹阈值（`identity_min_score`、`identity_min_margin`）与重叠/端点参数的真机校准记录；
-- 失败注入测试：TSE 异常、ASR 超时、BSS 队列满、AEC 丢失参考、diar 超时；
-- 已知限制：单麦未知多人持续重叠只能异步修正；WeSep 为研究预览；SenseVoice 非流式。
+- 失败注入测试：TSE 异常、ASR 超时、BSS 队列满、AEC 丢失参考、diar 超时；LLM 纠错超时/HTTP 错误/非法响应/空输出时验证回退原文且不中断主链路；
+- LLM 纠错服务端记录：服务端/网关类型与版本、模型名与版本、`llm_base_url` 与网络区域、prompt profile 与 `llm_timeout_ms` / `llm_temperature` / `llm_max_tokens` / `llm_context_turns`、真实测试集纠错收益与误改率（人工核对）、单次 P50/P95 时延、超时率与回退率、并发调用（BSS 工作线程）稳定性、出站文本字段与留存/脱敏策略、密钥注入方式（仅环境变量/密钥管理，不落盘、不进日志）；当前仅完成 loopback mock 契约验证，真实服务端数据 pending；
+- 已知限制：单麦未知多人持续重叠只能异步修正；WeSep 为研究预览；SenseVoice 非流式；LLM 纠错为同步尾步骤且受超时限制，真实服务端精度/时延/容量未验证。
 
 ## 9. 宿主接入与事件消费
 
@@ -247,7 +261,18 @@ engine = build_local_engine(backends=backends)
 #     tse=WesepOnlineBsrnnBackend(...),
 #     bss=MossFormer2BssBackend(...),
 #     registry=registry,
+#     corrector=None,               # 可选：TranscriptCorrector；配置启用时未注入将抛 ValueError
 # )
+
+# 启用 LLM 转写纠错（服务端，不加载本地权重）：
+# cfg = EngineConfig(
+#     llm_correction_enabled=True,
+#     llm_base_url="https://llm-gateway.example.com/v1",
+#     llm_model="your-chat-model",
+#     llm_prompt="general_zh",      # general_zh / conservative_zh / context_zh / general_en
+#     llm_api_key_env="RVI_LLM_API_KEY",  # 密钥只从该环境变量读取，不写入配置/日志
+# )
+# engine = build_local_engine(config=cfg, backends=backends)  # 启用时自动构建并注入 corrector
 
 # 20 ms 周期：mic_chunk/ref_chunk 为 320 采样 float32 1-D
 events = engine.process_chunk(mic_chunk, ref_chunk, tts_active)
@@ -261,7 +286,7 @@ for event in events:
 - `turn.final` 关键字段：`source`（`raw` / `tse` / `raw_degraded`）、`degraded`、`overlap`、`route_reason`、`speaker_id`、`identity_confidence`、`floor_reason`、`trigger_dialogue`、`segments`、`revision`；上层可用 `degraded` 决定是否在对话上提示“稍后可能修订”。
 - `turn.revision`：`revision_of=utt_id`、`revision=2`、`trigger_dialogue=False`、`floor_reason="revision_only"`；上层按 `utt_id` 替换/合并已展示记录。
 - 生命周期：流结束时调用 `wait_async(timeout)` 取回在途 BSS 修订，再 `close()` 强制结算当前 utterance、flush VAD/diar 并停止工作线程；`close()` 可重复调用（后续返回空），关闭后 `process_chunk`/`set_tts_active` 抛 `RuntimeError`。
-- 可观测性：`engine.metrics.snapshot()` 提供 `chunks_processed / rtf / max_chunk_seconds / utterances_finalized / utterances_discarded / overlap_utterances / raw_routes / tse_routes / tse_errors / bss_deferred_jobs / bss_dropped_jobs / bss_failed_jobs / bss_revisions_emitted / bss_revisions_suppressed / barge_in_candidates / echo_suppressed_frames / voiceprint_evidences / identities_resolved / identities_unknown / asr_errors` 以及 `aec_errors / voiceprint_errors / diar_flush_errors` 等动态计数；应接入监控与告警。
+- 可观测性：`engine.metrics.snapshot()` 提供 `chunks_processed / rtf / max_chunk_seconds / utterances_finalized / utterances_discarded / overlap_utterances / raw_routes / tse_routes / tse_errors / bss_deferred_jobs / bss_dropped_jobs / bss_failed_jobs / bss_revisions_emitted / bss_revisions_suppressed / barge_in_candidates / echo_suppressed_frames / voiceprint_evidences / identities_resolved / identities_unknown / asr_errors / llm_correction_requests / llm_correction_changed / llm_correction_errors / llm_correction_seconds` 以及 `aec_errors / voiceprint_errors / diar_flush_errors` 等动态计数；应接入监控与告警。
 
 ## 10. 参数与降级开关（上线配置建议）
 
@@ -271,6 +296,7 @@ for event in events:
 - `end_silence_ms` 与 diar 真实延迟联动（见第 4 节）；`max_utterance_ms` 与 `ring_seconds` / `diar_history_s` 联动，配置校验会强制时间覆盖约束。
 - `identity_min_score` / `identity_min_margin`：必须用真机注册/冒认数据校准，禁止沿用仿真阈值直接上线。
 - `wake_words` / `backchannels` / `active_dialog_window_ms`：按产品对话策略配置；修改后需回归 Floor 测试。
+- `llm_correction_enabled=False`：默认关闭；服务端未就绪、时延超标或出站合规未通过时可一键降级回原始 ASR 链路。启用时用 `llm_timeout_ms` 控制主路同步等待上限，超时/失败自动回退原文并计入 `llm_correction_errors`；`llm_api_key_env` 仅指定环境变量名，禁止把密钥写入配置或 URL。
 
 ## 11. 发布前检查清单
 
@@ -281,6 +307,7 @@ for event in events:
 - [ ] 完成 ASR 线程安全方案（独立实例/锁/进程）与压测；
 - [ ] 真机 AEC 参考时钟对齐、ERLE、双讲与误打断测试；
 - [ ] 声纹阈值校准、加密存储、删除与合规评审；
-- [ ] 故障注入（TSE/ASR/BSS/AEC/diar）与 8 小时稳定性测试；
+- [ ] 故障注入（TSE/ASR/BSS/AEC/diar/LLM 纠错）与 8 小时稳定性测试；
+- [ ] 真实 LLM 服务端验收：领域测试集纠错收益/误改率、P50/P95 时延、并发与超时回退率；出站字段/留存/脱敏评审与密钥管理注入；
 - [ ] 事件协议联调：`turn.final` / `turn.revision` / `barge_in.candidate` 消费方验收；
-- [ ] 回滚方案：通过配置开关关闭 TSE/BSS 或切回无参考半双工。
+- [ ] 回滚方案：通过配置开关关闭 TSE/BSS/LLM 纠错或切回无参考半双工。

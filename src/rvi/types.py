@@ -66,6 +66,16 @@ class AsrResult:
 
 
 @dataclass(frozen=True)
+class CorrectionContext:
+    """Metadata passed to an optional post-ASR transcript corrector."""
+
+    speaker_id: str = ""
+    language: str = ""
+    context: Tuple[str, ...] = ()
+    glossary: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class SpeakerSegment:
     speaker_id: str
     text: str
@@ -205,6 +215,7 @@ __all__: List[str] = [
     "BargeInCandidateEvent",
     "BssJobResult",
     "BssSource",
+    "CorrectionContext",
     "DiarizationResult",
     "EngineEvent",
     "IdentificationResult",

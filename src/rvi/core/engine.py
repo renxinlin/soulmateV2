@@ -5,8 +5,9 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Deque, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -16,6 +17,7 @@ from ..backends.base import (
     AsrBackend,
     BssBackend,
     DiarizationBackend,
+    TranscriptCorrector,
     TseBackend,
     VadBackend,
     VoiceprintBackend,
@@ -24,6 +26,7 @@ from ..config import EngineConfig
 from ..types import (
     BargeInCandidateEvent,
     BssJobResult,
+    CorrectionContext,
     DiarizationResult,
     IdentificationResult,
     SpeakerSegment,
@@ -57,6 +60,7 @@ class _BssJob:
     audio: np.ndarray
     start_sample: int
     end_sample: int
+    context: Tuple[str, ...] = ()
 
 
 class VoiceInputEngine:
@@ -74,11 +78,17 @@ class VoiceInputEngine:
         registry: Optional[VoiceprintRegistry] = None,
         floor: Optional[FloorManager] = None,
         metrics: Optional[Metrics] = None,
+        corrector: Optional[TranscriptCorrector] = None,
     ) -> None:
         if aec is None or vad is None or diarization is None or asr is None:
             raise ValueError("aec, vad, diarization and asr backends are required")
         self.config = config or EngineConfig()
         cfg = self.config
+        if cfg.llm_correction_enabled and corrector is None:
+            raise ValueError(
+                "llm_correction_enabled=True requires a corrector; pass "
+                "corrector=build_llm_corrector(config) or use build_local_engine()"
+            )
         self.aec = aec
         self.vad = vad
         self.diarization = diarization
@@ -86,6 +96,14 @@ class VoiceInputEngine:
         self.voiceprint = voiceprint
         self.tse = tse
         self.bss = bss
+        self.corrector = corrector
+        self._context_lock = threading.Lock()
+        self._recent_transcripts: Deque[str] = deque(
+            maxlen=max(0, int(cfg.llm_context_turns))
+        )
+        self._correction_glossary: Tuple[str, ...] = tuple(
+            dict.fromkeys((*cfg.llm_glossary, *cfg.wake_words))
+        )
         if registry is None and voiceprint is not None:
             registry = VoiceprintRegistry(
                 backend=voiceprint,
@@ -572,6 +590,55 @@ class VoiceInputEngine:
     # ------------------------------------------------------------------
     # Finalization / routing / ASR
     # ------------------------------------------------------------------
+    def _recent_context(self) -> Tuple[str, ...]:
+        with self._context_lock:
+            return tuple(self._recent_transcripts)
+
+    def _remember_transcript(self, text: str) -> None:
+        if not text or not self._recent_transcripts.maxlen:
+            return
+        with self._context_lock:
+            self._recent_transcripts.append(text)
+
+    def _correct_transcript(
+        self,
+        text: str,
+        *,
+        speaker_id: str,
+        language: str,
+        context: Tuple[str, ...],
+    ) -> str:
+        corrector = self.corrector
+        if corrector is None or not text:
+            return text
+        t0 = time.perf_counter()
+        self.metrics.inc("llm_correction_requests")
+        try:
+            correction_context = CorrectionContext(
+                speaker_id=str(speaker_id or ""),
+                language=str(language or ""),
+                context=tuple(context),
+                glossary=self._correction_glossary,
+            )
+            corrected = corrector.correct(text, correction_context)
+            if not isinstance(corrected, str):
+                raise TypeError("corrector must return str")
+            corrected = corrected.strip()
+            if not corrected:
+                raise ValueError("corrector returned empty text")
+            if len(corrected) > max(64, len(text) * 4 + 64):
+                raise ValueError("corrected text is unexpectedly long")
+            if corrected != text:
+                self.metrics.inc("llm_correction_changed")
+            return corrected
+        except Exception:
+            self.metrics.inc("llm_correction_errors")
+            return text
+        finally:
+            self.metrics.add(
+                "llm_correction_seconds", time.perf_counter() - t0
+            )
+
     def _finalize_utterance(
         self,
         utt: _Utterance,
@@ -710,7 +777,6 @@ class VoiceInputEngine:
             asr_res = self.asr.transcribe(
                 route_audio, audio_start, audio_end, cfg.sample_rate
             )
-            text = (asr_res.text or "").strip()
         except Exception:
             self.metrics.inc("asr_errors")
             self.metrics.inc("utterances_discarded")
@@ -723,7 +789,8 @@ class VoiceInputEngine:
                 )
             )
             return
-        if not text:
+        raw_text = (asr_res.text or "").strip()
+        if not raw_text:
             self.metrics.inc("utterances_discarded")
             events.append(
                 UtteranceDiscardedEvent(
@@ -734,6 +801,12 @@ class VoiceInputEngine:
                 )
             )
             return
+        text = self._correct_transcript(
+            raw_text,
+            speaker_id=track.label,
+            language=asr_res.language,
+            context=self._recent_context(),
+        )
 
         decision = self.floor.decide(text, track.label, at_sample=end_sample)
         identity_conf = float(track.identity_confidence) if track.speaker_id else 0.0
@@ -769,6 +842,7 @@ class VoiceInputEngine:
         )
         self.arbiter.register_final(event)
         events.append(event)
+        self._remember_transcript(text)
         self.metrics.inc("utterances_finalized")
         if overlap:
             self.metrics.inc("overlap_utterances")
@@ -795,6 +869,7 @@ class VoiceInputEngine:
             audio=np.array(audio, dtype=np.float32, copy=True),
             start_sample=int(start_sample),
             end_sample=int(end_sample),
+            context=self._recent_context(),
         )
         self.metrics.inc("bss_deferred_jobs")
         if cfg.bss_async:
@@ -884,9 +959,15 @@ class VoiceInputEngine:
                     int(job.end_sample),
                     cfg.sample_rate,
                 )
-                text = (asr_res.text or "").strip()
-                if not text:
+                raw_text = (asr_res.text or "").strip()
+                if not raw_text:
                     continue
+                text = self._correct_transcript(
+                    raw_text,
+                    speaker_id=speaker_id,
+                    language=asr_res.language,
+                    context=job.context,
+                )
                 segments.append(
                     SpeakerSegment(
                         speaker_id=speaker_id,

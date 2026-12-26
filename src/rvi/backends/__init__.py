@@ -7,11 +7,17 @@ from .base import (
     BackendUnavailableError,
     BssBackend,
     DiarizationBackend,
+    TranscriptCorrector,
     TseBackend,
     VadBackend,
     VoiceprintBackend,
 )
 from .funasr_vad import FsmnVadBackend
+from .llm_corrector import (
+    LlmCorrectionError,
+    OpenAICompatibleCorrector,
+    build_llm_corrector,
+)
 from .mossformer2_bss import MossFormer2BssBackend
 from .mossformer2_runner import MossFormer2LocalRunner
 from .nemotron_diarization import NemotronDiarizationBackend
@@ -43,22 +49,26 @@ __all__ = [
     "DiarizationBackend",
     "EnergyVadBackend",
     "FsmnVadBackend",
+    "LlmCorrectionError",
     "LoopbackAec",
     "MossFormer2BssBackend",
     "MossFormer2LocalRunner",
     "NemotronDiarizationBackend",
     "OnnxVoiceprintBackend",
+    "OpenAICompatibleCorrector",
     "ScriptedAsrBackend",
     "ScriptedDiarizationBackend",
     "SenseVoiceAsrBackend",
     "SpectralBssBackend",
     "SpectralTseBackend",
     "SpectralVoiceprintBackend",
+    "TranscriptCorrector",
     "TseBackend",
     "VadBackend",
     "VoiceprintBackend",
     "WesepOnnxRunner",
     "WesepOnlineBsrnnBackend",
+    "build_llm_corrector",
     "campplus_fbank_features",
     "classify_voice",
     "mix_voices",

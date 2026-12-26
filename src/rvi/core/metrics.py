@@ -25,6 +25,10 @@ REQUIRED_METRICS = (
     "identities_resolved",
     "identities_unknown",
     "asr_errors",
+    "llm_correction_requests",
+    "llm_correction_changed",
+    "llm_correction_errors",
+    "llm_correction_seconds",
     "process_seconds",
     "max_chunk_seconds",
 )
@@ -33,6 +37,7 @@ FLOAT_METRICS = {
     "audio_seconds",
     "process_seconds",
     "max_chunk_seconds",
+    "llm_correction_seconds",
     "rtf",
 }
 

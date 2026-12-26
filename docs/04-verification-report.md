@@ -1,9 +1,10 @@
 # 验证报告（Verification Report）
 
-- 日期：2026-12-21（2026-12-24 增补本地模型 CPU smoke 验证与端到端说话场景延时验证）
+- 日期：2026-12-21（2026-12-24 增补本地模型 CPU smoke 验证与端到端说话场景延时验证；2026-12-26 增补 LLM 转写纠错尾模块 mock 契约验证）
 - 验证对象：`robot_voice_input` v0.1.0（`src/rvi`、`scripts/`、`tests/`、`docs/`）
 
-> 2026-12-24 增补：全部模型权重已下载到项目 `models/`（2.15 GB / 31 文件），模型后端默认离线加载本地权重，并在当前 4 核 CPU 环境完成真实权重 smoke 验证（8/8 通过，`artifacts/local_models_verification.json`，详见 `docs/07-local-models-and-verification.md`）；`pytest` 现为 98 passed, 4 skipped。随后用同一批本地真实权重完成端到端说话场景延时验证（6/6 场景通过，`artifacts/e2e_latency_report.json`，详见 `docs/08-e2e-latency-and-scenarios.md`）并修复缺陷 D-08（FunASR 动态静音默认值导致端点延迟叠加）。本文件第 1～8 节保留 2026-12-21 仿真/合约验证记录；其中“未安装 torch/funasr/transformers、未下载任何真实模型权重”的描述已被 2026-12-24 环境更新取代，但 **真实模型 GPU/真机精度、时延、显存、真机 AEC 与发布门禁仍为 pending**，CPU smoke 与 CPU 端到端实测均不构成发布批准。
+> 2026-12-26 增补：在 ASR 后新增可选的服务端 LLM 转写纠错尾模块（OpenAI 兼容 `/chat/completions`，不加载本地 LLM 权重），新增 4 个 prompt profile 与 `llm_*` 配置，支持主路/BSS 纠错、失败回退与指标。自动化测试新增 `tests/test_llm_correction.py` 27 用例，全量 `pytest` 现为 **125 passed, 4 skipped**（共 129 收集项）；新增 `scripts/verify_llm_correction.py` 通过本机 loopback mock 服务完成 **4/4 项契约验证**（`artifacts/llm_correction_verification.json`），详见 `docs/09-llm-transcript-correction.md`。**该验证未调用真实 LLM，不代表真实纠错准确率、真实服务端时延或可用性；真实 LLM 服务端验收与 GPU/真机门禁仍为 pending。**
+> 2026-12-24 增补：全部模型权重已下载到项目 `models/`（2.15 GB / 31 文件），模型后端默认离线加载本地权重，并在当前 4 核 CPU 环境完成真实权重 smoke 验证（8/8 通过，`artifacts/local_models_verification.json`，详见 `docs/07-local-models-and-verification.md`）；`pytest` 现为 98 passed, 4 skipped（2026-12-26 更新为 125 passed, 4 skipped）。随后用同一批本地真实权重完成端到端说话场景延时验证（6/6 场景通过，`artifacts/e2e_latency_report.json`，详见 `docs/08-e2e-latency-and-scenarios.md`）并修复缺陷 D-08（FunASR 动态静音默认值导致端点延迟叠加）。本文件第 1～8 节保留 2026-12-21 仿真/合约验证记录；其中“未安装 torch/funasr/transformers、未下载任何真实模型权重”的描述已被 2026-12-24 环境更新取代，但 **真实模型 GPU/真机精度、时延、显存、真机 AEC 与发布门禁仍为 pending**，CPU smoke 与 CPU 端到端实测均不构成发布批准。
 - 环境（2026-12-21 时点，2026-12-24 已增补真实依赖与本地权重，见顶部增补）：Linux x86_64，Python 3.12.16，4 vCPU，8.32 GB RAM，**无 GPU**；已安装 numpy / scipy / onnxruntime / pytest 9.2.0 / coverage 7.18.0；**未安装** torch、torchaudio、funasr、transformers、nemo、wesep、wespeaker；未下载任何真实模型权重（见 `artifacts/env_probe.json`）。
 - 验证结论：
   1. **本环境可验证范围：通过。** 编排状态机、路由、降级、打断、半双工、异步 BSS 修订、真实适配器合约（fake model/processor/session）、持久化与事件契约全部通过自动化测试（95 passed）、仿真 demo（8 场景 / 23 事件）与 benchmark（仿真 main RTF ≤ 0.0165）。
@@ -21,6 +22,7 @@
 | 覆盖率 | `coverage run --source=src/rvi -m pytest` | 输出 `artifacts/coverage.txt` |
 | 本地模型真实权重（CPU） | `scripts/verify_local_models.py` | 8 项 smoke 验证，子进程隔离 + 离线 env，输出 `artifacts/local_models_verification.json` |
 | 端到端说话场景（CPU 真实权重） | `scripts/e2e_latency_report.py` | 6 个说话场景实测端到端延时/路由/文本/计算负载，输出 `artifacts/e2e_latency_report.json`；仅 CPU 参考，不代表 GPU/真机 |
+| LLM 转写纠错尾模块（mock 契约） | `scripts/verify_llm_correction.py` | 本机 loopback mock OpenAI 兼容服务验证 config → HTTP → 引擎尾部接入 → 失败回退，输出 `artifacts/llm_correction_verification.json`；**不调用真实 LLM** |
 | 真实模型门禁 | 未执行 | 无 GPU/真机；门槛见 `docs/06` 第 8 节 |
 
 明确声明：仿真后端（`LoopbackAec`、`EnergyVadBackend`、`Spectral*`、`Scripted*`）只验证**编排与契约**，其分类/分离/识别分数不代表真实模型精度。
@@ -37,6 +39,7 @@
 | 覆盖率运行 | 95 passed；语句覆盖率 **95%**（2470 stmts / 132 miss） | `artifacts/coverage.txt` |
 | 2026-12-24 本地模型/真实适配器回归 | **97 passed, 4 skipped** | 新增 `test_local_models.py`、离线路径与 D-07 断言（`docs/05` P5） |
 | 2026-12-24 D-08 修复后全量回归 | **98 passed, 4 skipped in 10.00s** | `FsmnVadBackend` 显式 `dynamic_silence=False` 及断言（`docs/05` P6）；`compileall` 通过 |
+| 2026-12-26 LLM 尾模块回归 | **125 passed, 4 skipped**（129 收集项） | 新增 `tests/test_llm_correction.py` 27 用例；`compileall -q src scripts tests` 通过；`scripts/verify_llm_correction.py` 4/4 通过（mock 契约，见 `docs/09`） |
 
 测试文件与用例分布：
 
@@ -48,7 +51,8 @@
 | `tests/test_real_adapters.py` | 11 | SenseVoice 标签解析/清洗/回退、Nemotron 流式调度/speaker_cache/概率/flush、WeSep/MossFormer2/ONNX 契约、缺依赖错误 |
 | `tests/test_core_components.py` | 10 | Metrics 线程安全、Registry 质量门控/双阈值/加权/0600 原子持久化、Track、Floor、Arbiter、事件 JSON |
 | `tests/test_engine_integration.py` | 22 | 四类 Floor、TSE registry/track cue、TSE 关闭/失败回退、未知重叠 BSS 修订、回声/残余回声、打断、无参考半双工+尾门控、长切分、收尾/flush 异常、BSS 队列满/失败/等价抑制/内联、空转写/ASR 异常/过短丢弃、生命周期与输入校验 |
-| **合计** | **95** | |
+| `tests/test_llm_correction.py` | 27（含参数化） | prompt 加载/防注入、`llm_*` 配置校验、OpenAI 兼容客户端请求/解析/错误路径、loopback HTTP + 引擎 roundtrip、Floor 联动、recent context、BSS 纠错、失败/空输出回退、启用配置缺 corrector 报错 |
+| **合计** | **129（125 passed, 4 skipped）** | |
 
 覆盖率摘要（详见 `artifacts/coverage.txt`）：
 
@@ -135,7 +139,19 @@
 | NFR-04 可替换 | Protocol 注入 + fake 适配器合约测试 + 无依赖懒加载错误 | 已验证（合约） | — |
 | NFR-05 真实模型门禁 | `docs/06` 第 8 节门禁表（全部 pending） | **未验证（发布阻断）** | 必须在目标 GPU/真机完成并留档 |
 | NFR-06 测试覆盖 | 95 passed；语句覆盖率 95%（`artifacts/coverage.txt`）；本追踪矩阵 | 已验证 | 真实模型权重下载分支不纳入本环境覆盖 |
-| NFR-07 过程留档 | `docs/01`～`06`、`artifacts/*`、`docs/05-process-log.md`、本报告 | 已验证 | 最终交付打包 |
+| NFR-07 过程留档 | `docs/01`～`09`、`artifacts/*`、`docs/05-process-log.md`、本报告 | 已验证 | 最终交付打包 |
+
+### 5.3 LLM 转写纠错尾模块（2026-12-26 增补，FR-17 扩展）
+
+| 能力 | 实现位置 | 验证证据 | 本环境状态 | 真实环境待验证 |
+|---|---|---|---|---|
+| ASR 后纠错尾模块 | `backends/llm_corrector.py`、`core/engine.py` | `test_engine_corrects_before_floor_and_passes_context_metadata`、`test_configured_corrector_roundtrip_and_engine_integration`、`verify_llm_correction.py` | 已验证（mock/合约） | 真实 LLM 服务端纠错收益/误改率 |
+| 服务端配置与鉴权 | `config.py`、`scripts/run_microphone.py` | `test_llm_config_*`、`test_openai_corrector_builds_request_and_parses_response`、`verify_llm_correction.py` config_and_http | 已验证（模拟配置/loopback HTTP） | 目标网关配置、密钥管理、并发与限流 |
+| Prompt profile 与防注入 | `prompts/*` | `test_prompt_*`、`test_build_user_message_*`、`verify_llm_correction.py` prompts | 已验证（合约） | 领域 prompt 调优与过度纠错评估 |
+| 主路/BSS 一致性与降级 | `core/engine.py` | `test_engine_corrects_bss_segments_with_prior_context`、`test_engine_falls_back_to_raw_text_on_correction_failure_or_empty`、`verify_llm_correction.py` failure_fallback | 已验证（仿真/mock） | 真实服务超时/失败注入与端到端时延预算 |
+| 尾模块指标 | `core/metrics.py`、`core/engine.py` | `test_configured_corrector_roundtrip_and_engine_integration`、`verify_llm_correction.py` | 已验证（合约） | 监控告警接入 |
+
+边界：上述“已验证（mock/合约）”仅证明配置、HTTP 协议与引擎接入行为，**不证明真实 LLM 纠错准确率、真实服务端 P95 时延或生产可用性**；真实 LLM 服务端门禁见 `docs/06` 第 8 节（pending）。
 
 ## 6. 缺陷与修复记录（摘要）
 
@@ -161,12 +177,14 @@
 5. **声纹与隐私**：阈值需真机校准；文件 0600 已验证，生产加密/KMS、访问审计与删除合规待接入。
 6. **真实 AEC**：依赖宿主回环参考对齐；无参考时半双工会屏蔽打断。
 7. **仿真性能不代表真机**：benchmark 的 RTF/延迟仅说明编排开销低，无法推断真实模型实时性。
+8. **LLM 纠错未接真实服务端**：当前仅通过 loopback mock 验证配置/HTTP/引擎契约；纠错同步位于 ASR 与 Floor 之间，真实服务端 P95 时延、并发能力、超时率、纠错收益/过度纠错率及文本出站合规均未验证（`docs/09`、`docs/06` 第 8/11 节）。
 
 ## 8. 验证结论与发布建议
 
 - **本环境（无 GPU 仿真/合约）验证通过**：功能编排、路由、降级、回声/打断、异步修订、持久化、可观测性与事件契约均有自动化测试与 demo/benchmark 证据。
 - **CPU 本地真实权重验证**：smoke 8/8 通过（`docs/07`）；端到端 6 场景 6/6 通过（`docs/08`），暴露的 CPU 延迟瓶颈为：端点音频延迟 1078–1485 ms、预热后单说话人预计端到端 1555 ms、TSE 热终结 5632 ms、BSS 异步 41.7 s、打断 500 ms；均已如实记录，不视为通过 GPU/真机门禁。
-- **不建议直接发布**：在完成 `docs/06` 第 8 节 GPU/真机门禁（真实模型精度/时延/显存、真机 AEC、声纹阈值、8 小时稳定性、ASR 并发方案）并留存实测记录前，NFR-05 保持阻断。
+- **LLM 转写纠错尾模块**：代码/prompt/配置/引擎接入契约与失败回退已通过自动化测试（27 用例）与 loopback mock 验证（4/4，`artifacts/llm_correction_verification.json`）；**未调用真实 LLM，不代表真实纠错质量或时延**，真实服务端验收 pending。
+- **不建议直接发布**：在完成 `docs/06` 第 8 节 GPU/真机门禁（真实模型精度/时延/显存、真机 AEC、声纹阈值、8 小时稳定性、ASR 并发方案）及真实 LLM 服务端验收并留存实测记录前，NFR-05 与真实 LLM 门禁保持阻断。
 - 下一步：在目标 GPU 与真机环境按 `docs/06` 第 11 节清单逐项验收，将实测数据回填本报告第 5 节与第 4 节对应行；可用 `scripts/e2e_latency_report.py` 在目标设备重测场景 P50/P95。
 
 ## 9. 交付物索引
@@ -179,11 +197,13 @@
 - 真实模型集成与部署：`docs/06-model-integration-and-deployment.md`
 - 本地模型下载与 CPU 真实推理验证：`docs/07-local-models-and-verification.md`
 - 端到端场景延时与效果（CPU 真实权重）：`docs/08-e2e-latency-and-scenarios.md`
+- LLM 转写纠错尾模块与 mock 契约验证：`docs/09-llm-transcript-correction.md`
 - 环境探测：`artifacts/env_probe.json`
 - 覆盖率：`artifacts/coverage.txt`
 - Demo 事件与汇总：`artifacts/demo_events.jsonl`、`artifacts/demo_summary.json`
 - 基准：`artifacts/benchmark.json`
 - 本地模型验证：`artifacts/local_models_verification.json`
 - 端到端场景延时验证：`artifacts/e2e_latency_report.json`
-- 脚本：`scripts/probe_env.py`、`scripts/simulate_demo.py`、`scripts/benchmark_stream.py`、`scripts/download_models.py`、`scripts/verify_local_models.py`、`scripts/e2e_latency_report.py`
+- LLM 转写纠错 mock 契约验证：`artifacts/llm_correction_verification.json`
+- 脚本：`scripts/probe_env.py`、`scripts/simulate_demo.py`、`scripts/benchmark_stream.py`、`scripts/download_models.py`、`scripts/verify_local_models.py`、`scripts/e2e_latency_report.py`、`scripts/verify_llm_correction.py`、`scripts/run_microphone.py`
 - 源码与测试：`src/rvi/`、`tests/`

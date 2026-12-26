@@ -1,0 +1,80 @@
+{
+  "generated_at": "2026-12-26T10:11:06.491416+00:00",
+  "verification_scope": "本地 loopback mock OpenAI 兼容服务验证：配置校验 → HTTP 请求/响应契约 → 引擎尾部接入 → 失败回退；未调用真实 LLM，不代表真实纠错准确率、真实服务端时延或 GPU/真机发布门禁",
+  "environment": {
+    "python": "3.12.16",
+    "platform": "Linux-5.10.134-18.0.15.lifsea8.x86_64-x86_64-with-glibc2.35",
+    "cpu_count": 4
+  },
+  "checks": {
+    "prompts": {
+      "status": "passed",
+      "elapsed_s": 0.001,
+      "metrics": {
+        "profiles": [
+          "conservative_zh",
+          "context_zh",
+          "general_en",
+          "general_zh"
+        ],
+        "default": "general_zh",
+        "prompt_chars": {
+          "conservative_zh": 385,
+          "context_zh": 747,
+          "general_en": 1314,
+          "general_zh": 511
+        },
+        "user_message_is_json_data": true,
+        "prompt_injection_declared": true
+      },
+      "summary": "内置 prompt 4 个（默认 general_zh），用户消息以 JSON 数据封装并包含防指令混淆声明"
+    },
+    "config_and_http": {
+      "status": "passed",
+      "elapsed_s": 0.005,
+      "metrics": {
+        "invalid_configs_rejected": 5,
+        "endpoint": "/v1/chat/completions",
+        "authorization_header_ok": true,
+        "api_key_not_in_repr": true,
+        "context_turns_truncated_to": 2,
+        "fenced_response_normalized": "小伴，今天天气怎么样？",
+        "model": "mock-chat",
+        "prompt": "context_zh"
+      },
+      "summary": "配置校验/工厂构建通过；mock 服务收到 /v1/chat/completions 请求，鉴权、上下文截断、JSON 用户消息与 Markdown 围栏清洗均符合契约"
+    },
+    "engine_integration": {
+      "status": "passed",
+      "elapsed_s": 0.025,
+      "metrics": {
+        "final_text": "小伴，今天天气怎么样？",
+        "raw_text": "小半，今天天汽怎么样",
+        "trigger_dialogue": true,
+        "floor_reason": "wake_word",
+        "glossary_contains_wake_word": true,
+        "llm_correction_requests": 1,
+        "llm_correction_changed": 1,
+        "llm_correction_errors": 0,
+        "llm_correction_seconds": 0.001266
+      },
+      "summary": "配置驱动的 build_local_engine 自动装配服务端 corrector：ASR 原文“小半，今天天汽怎么样”经 HTTP 纠错为“小伴，今天天气怎么样？”，并触发 wake_word Floor"
+    },
+    "failure_fallback": {
+      "status": "passed",
+      "elapsed_s": 0.02,
+      "metrics": {
+        "http_status_injected": 503,
+        "final_text": "小伴，今天天汽怎么样",
+        "raw_preserved": true,
+        "trigger_dialogue": true,
+        "llm_correction_requests": 1,
+        "llm_correction_errors": 1,
+        "llm_correction_changed": 0
+      },
+      "summary": "mock 服务返回 HTTP 503 时，引擎回退保留原始 ASR 文本、计数 llm_correction_errors=1 且主链路/Floor 不中断"
+    }
+  },
+  "passed": true,
+  "boundary": "仅验证代码与协议契约；真实 LLM 服务端准确率/延迟/可用性需在目标服务与真实数据上另行验收"
+}

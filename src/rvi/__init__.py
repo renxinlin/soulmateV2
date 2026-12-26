@@ -6,8 +6,10 @@ from .core.floor import FloorManager
 from .core.metrics import Metrics
 from .core.registry import VoiceprintRegistry
 from .core.tracks import SpeakerTrack, TrackManager
+from .types import CorrectionContext
 
 __all__ = [
+    "CorrectionContext",
     "EngineConfig",
     "FloorManager",
     "Metrics",

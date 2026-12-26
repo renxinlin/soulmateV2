@@ -86,8 +86,23 @@
 - [x] M8-6 回归：`pytest` 98 passed, 4 skipped；`compileall` 通过
 - [!] M8-7 GPU/真机端到端延时复测与发布门禁（端点 ≤1.5 s、打断 ≤300 ms、BSS ≤3 s、8 小时稳定性）——**待目标硬件，未完成**
 
+## M9 LLM 转写纠错尾模块（2026-12-26，mock 契约验证）
+
+- [x] M9-1 新增 `src/rvi/backends/llm_corrector.py`：OpenAI 兼容 `/chat/completions` 客户端、配置工厂、错误处理、Markdown 围栏/空/超长响应校验；仅依赖标准库，不加载本地 LLM 权重
+- [x] M9-2 引擎在 ASR 后、Floor 前执行纠错；主路 `turn.final` 与 BSS `turn.revision` 均使用纠错文本；失败/空/超长回退原文并计数
+- [x] M9-3 `EngineConfig` 新增 `llm_*` 配置与 fail-fast 校验（URL/模型/超时/温度/token/上下文/词表/prompt）；`build_local_engine` 启用时自动装配 corrector
+- [x] M9-4 新增 prompt 库 `src/rvi/prompts/`：`general_zh`（默认）、`conservative_zh`、`context_zh`、`general_en`；用户消息 JSON 封装与防 prompt 注入声明
+- [x] M9-5 新增指标 `llm_correction_requests/changed/errors/seconds` 与 `CorrectionContext`、`TranscriptCorrector` Protocol
+- [x] M9-6 新增 `tests/test_llm_correction.py`（27 用例）：prompt、配置、HTTP 客户端、loopback HTTP 集成、Floor 联动、recent context、BSS、失败回退
+- [x] M9-7 新增 `scripts/verify_llm_correction.py` 与产物 `artifacts/llm_correction_verification.json`：**4/4 项通过**（loopback mock 契约验证）
+- [x] M9-8 `scripts/run_microphone.py` 支持 `--llm-*` / `RVI_LLM_*` 配置并自动启用；API Key 仅从环境变量读取，日志不打印 key
+- [x] M9-9 文档留档 `docs/09-llm-transcript-correction.md`，同步 `README`、`docs/03`、`docs/04`、`docs/05`、`docs/06`
+- [x] M9-10 回归：`pytest` 125 passed, 4 skipped（129 收集项）；`compileall` 通过；mock 契约验证 4/4 通过
+- [!] M9-11 真实 LLM 服务端效果与时延验收（领域测试集纠错收益/误改率、P95 时延、并发可用性、失败回退率、数据出站合规）——**待真实服务端与目标测试集，未完成**
+
 ## 当前结论
 
-- 仿真/合约、本地真实权重 CPU smoke（8/8）与端到端场景验证（6/6）：M0～M8 已完成，`pytest` 98 passed, 4 skipped；demo/benchmark 通过。
+- 仿真/合约、本地真实权重 CPU smoke（8/8）与端到端场景验证（6/6）：M0～M8 已完成，`pytest` 125 passed, 4 skipped（新增 M9 LLM 尾模块 27 用例）；demo/benchmark 通过。
+- LLM 转写纠错尾模块（M9）已完成代码、prompt、配置接入、自动化测试与 loopback mock 契约验证（4/4）；**真实 LLM 服务端效果/时延/可用性仍为 pending**，不得以 mock 结果宣称真实纠错精度。
 - CPU 端到端参考数据：端点音频延迟 1078–1485 ms、热单说话人 1555 ms、TSE 热 7101 ms、BSS 异步 49.1 s、打断 500 ms，均不构成 GPU/真机门禁通过。
-- 真实模型部署：**未通过 GPU/真机发布门禁**，按 `docs/06` 第 11 节清单在 GPU/真机环境逐项验收后方可发布；CPU smoke/实测不能替代。
+- 真实模型部署：**未通过 GPU/真机发布门禁**，按 `docs/06` 第 11 节清单在 GPU/真机环境逐项验收后方可发布；CPU smoke/实测与 LLM mock 验证均不能替代。

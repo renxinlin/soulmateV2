@@ -74,6 +74,7 @@ def make_engine(
     asr=None,
     diarization=None,
     floor=None,
+    corrector=None,
 ) -> Tuple[VoiceInputEngine, ScriptedAsrBackend, ScriptedDiarizationBackend]:
     cfg = config or EngineConfig()
     vp = SpectralVoiceprintBackend() if voiceprint else None
@@ -109,5 +110,6 @@ def make_engine(
         bss=bss,
         registry=registry,
         floor=floor,
+        corrector=corrector,
     )
     return engine, asr_backend, diar_backend

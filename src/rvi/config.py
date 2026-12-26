@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Tuple
+from urllib.parse import urlparse
 
 DEFAULT_SAMPLE_RATE = 16000
+_LLM_PROMPT_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+)
 
 
 @dataclass(frozen=True)
@@ -78,6 +82,18 @@ class EngineConfig:
     active_dialog_window_ms: int = 20000
     require_wake_word_for_new_speaker: bool = True
 
+    # LLM transcript correction tail (server-side OpenAI-compatible endpoint)
+    llm_correction_enabled: bool = False
+    llm_base_url: str = ""
+    llm_model: str = ""
+    llm_api_key_env: str = "RVI_LLM_API_KEY"
+    llm_timeout_ms: int = 1500
+    llm_prompt: str = "general_zh"
+    llm_temperature: float = 0.0
+    llm_max_tokens: int = 256
+    llm_context_turns: int = 2
+    llm_glossary: Tuple[str, ...] = ()
+
     def __post_init__(self) -> None:
         if self.sample_rate != DEFAULT_SAMPLE_RATE:
             raise ValueError("MVP pipeline is fixed at 16000 Hz mono input")
@@ -143,6 +159,48 @@ class EngineConfig:
             "backchannels",
             tuple(b.strip().lower() for b in self.backchannels if b and b.strip()),
         )
+
+        if self.llm_timeout_ms <= 0:
+            raise ValueError("llm_timeout_ms must be positive")
+        if self.llm_temperature < 0:
+            raise ValueError("llm_temperature must be non-negative")
+        if self.llm_max_tokens <= 0:
+            raise ValueError("llm_max_tokens must be positive")
+        if self.llm_context_turns < 0:
+            raise ValueError("llm_context_turns must be non-negative")
+        llm_prompt = (self.llm_prompt or "").strip()
+        if not llm_prompt or any(ch not in _LLM_PROMPT_CHARS for ch in llm_prompt):
+            raise ValueError("llm_prompt must be a non-empty profile name")
+        llm_base_url = (self.llm_base_url or "").strip()
+        llm_model = (self.llm_model or "").strip()
+        llm_api_key_env = (self.llm_api_key_env or "").strip()
+        llm_glossary = tuple(
+            dict.fromkeys(
+                str(term).strip()
+                for term in self.llm_glossary
+                if str(term).strip()
+            )
+        )
+        object.__setattr__(self, "llm_prompt", llm_prompt)
+        object.__setattr__(self, "llm_base_url", llm_base_url)
+        object.__setattr__(self, "llm_model", llm_model)
+        object.__setattr__(self, "llm_api_key_env", llm_api_key_env)
+        object.__setattr__(self, "llm_glossary", llm_glossary)
+        if self.llm_correction_enabled:
+            if not llm_base_url or not llm_model:
+                raise ValueError(
+                    "llm_base_url and llm_model are required when "
+                    "llm_correction_enabled=True"
+                )
+            if any(ch.isspace() for ch in llm_base_url):
+                raise ValueError("llm_base_url must not contain whitespace")
+            parsed_url = urlparse(llm_base_url)
+            if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+                raise ValueError("llm_base_url must be an http(s) URL with a host")
+            if parsed_url.username is not None or parsed_url.password is not None:
+                raise ValueError(
+                    "llm_base_url must not embed credentials; use llm_api_key_env"
+                )
 
     # ---- Derived sample counts -------------------------------------------
     def _samples(self, ms: int) -> int:
