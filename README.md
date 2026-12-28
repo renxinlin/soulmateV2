@@ -11,7 +11,7 @@
 ```bash
 cd /data/robot_voice_input
 
-# 全量自动化测试（137 passed + 4 skipped，共 141 收集项）
+# 全量自动化测试（138 passed + 4 skipped，共 142 收集项）
 python3 -m pytest
 
 # 模型权重校验（离线，不下载）
@@ -42,6 +42,8 @@ python3 scripts/enroll_speaker.py bob --wav models/samples/speaker2_a_cn_16k.wav
 # 实时麦克风端到端运行（需 sounddevice / PortAudio 与音频输入设备；自动加载默认声纹库）
 python3 scripts/run_microphone.py --list-devices
 python3 scripts/run_microphone.py --input-device 0
+# 可选：开启 FunASR 进度条与 rtf_avg 日志（默认关闭；或用 RVI_RTF_AVG_LOG=1）
+python3 scripts/run_microphone.py --input-device 0 --rtf-avg-log
 
 # 实时麦克风 + 服务端 LLM 转写纠错（API Key 只从环境变量读取）
 export RVI_LLM_BASE_URL=http://llm-server:8000/v1
@@ -61,7 +63,7 @@ python3 scripts/benchmark_stream.py
 
 当前环境实测结果（详见 `docs/04-verification-report.md`、`docs/07-local-models-and-verification.md`、`docs/08-e2e-latency-and-scenarios.md`）：
 
-- `pytest`：**137 passed, 4 skipped**（共 141 收集项；新增 LLM 纠错 27 用例、多声纹/参考存储/runner/引擎相关用例）。
+- `pytest`：**138 passed, 4 skipped**（共 142 收集项；新增 LLM 纠错 27 用例、多声纹/参考存储/runner/引擎相关用例与 FunASR `rtf_avg` 日志开关用例）。
 - 本地模型真实权重 CPU smoke：**8/8 通过**（`artifacts/local_models_verification.json`）；模型文件 31 个、2.15 GB，`models/MANIFEST.json` 记录 SHA-256；FSMN-VAD/ASR/声纹/TSE/BSS/Diar 全部从项目 `models/` 离线加载。
 - 端到端说话场景延时（CPU 真实权重，6 场景）：**6/6 场景通过断言**（`artifacts/e2e_latency_report.json`）；端点音频延迟 1078–1485 ms，预热后单说话人预计端到端 **1555 ms**（音频 1078 + ASR 477），冷启动首轮 4.87–5.09 s；已注册重叠 TSE 热 7101 ms；未知重叠异步 BSS 修订 49.1 s（主链路不阻塞）；TTS 近端打断 500 ms；静音+短促语音 0 误触发。修复缺陷 D-08（FunASR 动态静音默认值导致端点延迟叠加约 1.2 s）。以上均为 CPU 参考数据，不改变 GPU/真机门禁 pending。
 - LLM 转写纠错尾模块（loopback mock 契约验证）：**4/4 项通过**（`artifacts/llm_correction_verification.json`）；验证 prompt 加载/防注入、配置校验、OpenAI 兼容 HTTP 契约、`build_local_engine` 自动装配、Floor 联动与 HTTP 503 失败回退。**未调用真实 LLM，不代表真实纠错准确率/时延，真实服务端验收 pending**（`docs/09`）。

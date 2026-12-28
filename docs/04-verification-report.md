@@ -1,8 +1,9 @@
 # 验证报告（Verification Report）
 
-- 日期：2026-12-21（2026-12-24 增补本地模型 CPU smoke 验证与端到端说话场景延时验证；2026-12-26 增补 LLM 转写纠错尾模块 mock 契约验证、多声纹注册与 TSE 多参考匹配验证）
+- 日期：2026-12-21（2026-12-24 增补本地模型 CPU smoke 验证与端到端说话场景延时验证；2026-12-26 增补 LLM 转写纠错尾模块 mock 契约验证、多声纹注册与 TSE 多参考匹配验证；2026-12-28 增补 FunASR `rtf_avg` 日志配置开关验证）
 - 验证对象：`robot_voice_input` v0.1.0（`src/rvi`、`scripts/`、`tests/`、`docs/`）
 
+> 2026-12-28 增补：FunASR `AutoModel` 的 tqdm 进度条/`rtf_avg` 日志改为由 `EngineConfig.rtf_avg_log_enabled`（默认 `False`）控制，`FsmnVadBackend`/`SenseVoiceAsrBackend` 透传 `disable_pbar=not rtf_avg_log_enabled`，`build_local_backends` 按配置接线，`scripts/run_microphone.py` 新增 `--rtf-avg-log/--no-rtf-avg-log` 与 `RVI_RTF_AVG_LOG`。新增 fake `AutoModel` 断言与配置默认断言，全量 `pytest` 现为 **138 passed, 4 skipped**（共 142 收集项）；真实本地 FSMN-VAD/SenseVoice CPU smoke 实测默认关闭时输出 0 行 `rtf_avg`、开启时打印 `rtf_avg`。
 > 2026-12-26 多声纹增补：注册库支持同一说话人多条声纹模板（`VoiceProfile.embeddings`、JSON schema v2 并兼容 v1），引擎 TSE cue 通过 `registry.cue_for(speaker_id, query=track.embedding)` 选择最佳模板；`WesepOnnxRunner` 支持多参考注册、`match_reference` 返回最佳 `(speaker_id, score)`；默认参考余弦阈值由 0.95 调整为可配置的 `tse_min_cue_similarity=0.50`（基于本地样本实测同人 0.667/异人 0.067）；`scripts/enroll_speaker.py` 支持重复 `--wav` 多模板注册，`run_microphone.py` 按模板逐条加载编号/legacy 参考 WAV。自动化测试新增 `tests/test_voiceprint_store.py`（5 用例）并补充注册库/配置/runner/引擎用例，全量 `pytest` 现为 **137 passed, 4 skipped**（共 141 收集项）；新增 `scripts/verify_multi_voiceprint.py` **5/5 项通过**（4 项确定性契约 + 本地真实 CAM++/WeSep ONNX CPU smoke，`artifacts/multi_voiceprint_verification.json`），详见 `docs/10-multi-voiceprint-enrollment-and-tse.md`。**真实多说话人麦克风/GPU 场景的阈值校准与发布门禁仍为 pending。**
 > 2026-12-26 增补：在 ASR 后新增可选的服务端 LLM 转写纠错尾模块（OpenAI 兼容 `/chat/completions`，不加载本地 LLM 权重），新增 4 个 prompt profile 与 `llm_*` 配置，支持主路/BSS 纠错、失败回退与指标。自动化测试新增 `tests/test_llm_correction.py` 27 用例，全量 `pytest` 现为 **125 passed, 4 skipped**（共 129 收集项）；新增 `scripts/verify_llm_correction.py` 通过本机 loopback mock 服务完成 **4/4 项契约验证**（`artifacts/llm_correction_verification.json`），详见 `docs/09-llm-transcript-correction.md`。**该验证未调用真实 LLM，不代表真实纠错准确率、真实服务端时延或可用性；真实 LLM 服务端验收与 GPU/真机门禁仍为 pending。**
 > 2026-12-24 增补：全部模型权重已下载到项目 `models/`（2.15 GB / 31 文件），模型后端默认离线加载本地权重，并在当前 4 核 CPU 环境完成真实权重 smoke 验证（8/8 通过，`artifacts/local_models_verification.json`，详见 `docs/07-local-models-and-verification.md`）；`pytest` 现为 98 passed, 4 skipped（2026-12-26 更新为 137 passed, 4 skipped）。随后用同一批本地真实权重完成端到端说话场景延时验证（6/6 场景通过，`artifacts/e2e_latency_report.json`，详见 `docs/08-e2e-latency-and-scenarios.md`）并修复缺陷 D-08（FunASR 动态静音默认值导致端点延迟叠加）。本文件第 1～8 节保留 2026-12-21 仿真/合约验证记录；其中“未安装 torch/funasr/transformers、未下载任何真实模型权重”的描述已被 2026-12-24 环境更新取代，但 **真实模型 GPU/真机精度、时延、显存、真机 AEC 与发布门禁仍为 pending**，CPU smoke 与 CPU 端到端实测均不构成发布批准。
@@ -43,6 +44,7 @@
 | 2026-12-24 D-08 修复后全量回归 | **98 passed, 4 skipped in 10.00s** | `FsmnVadBackend` 显式 `dynamic_silence=False` 及断言（`docs/05` P6）；`compileall` 通过 |
 | 2026-12-26 LLM 尾模块回归 | **125 passed, 4 skipped**（129 收集项） | 新增 `tests/test_llm_correction.py` 27 用例；`compileall -q src scripts tests` 通过；`scripts/verify_llm_correction.py` 4/4 通过（mock 契约，见 `docs/09`） |
 | 2026-12-26 多声纹/TSE 多参考回归 | **137 passed, 4 skipped**（141 收集项） | 新增 `tests/test_voiceprint_store.py` 5 用例，补充注册库/配置/runner/引擎用例；`compileall -q src scripts tests` 通过；`scripts/verify_multi_voiceprint.py` 5/5 通过（含本地真实模型 CPU smoke，见 `docs/10`） |
+| 2026-12-28 FunASR rtf_avg 日志开关回归 | **138 passed, 4 skipped**（142 收集项） | 新增 fake `AutoModel` 断言（默认 `disable_pbar=True`、配置开启后为 `False`）与配置默认断言；`compileall -q src scripts tests` 通过；真实本地 VAD/ASR CPU smoke：默认 0 行 `rtf_avg`，开启后打印 |
 
 测试文件与用例分布：
 
@@ -54,10 +56,10 @@
 | `tests/test_real_adapters.py` | 11 | SenseVoice 标签解析/清洗/回退、Nemotron 流式调度/speaker_cache/概率/flush、WeSep/MossFormer2/ONNX 契约、缺依赖错误 |
 | `tests/test_core_components.py` | 11 | Metrics 线程安全、Registry 质量门控/双阈值/加权/多模板识别与 cue/JSON v2 与 v1 兼容/0600 原子持久化、Track、Floor、Arbiter、事件 JSON |
 | `tests/test_engine_integration.py` | 24 | 四类 Floor、TSE registry/track cue、多说话人与多模板最佳 cue 选择、TSE 关闭/失败回退、未知重叠 BSS 修订、回声/残余回声、打断、无参考半双工+尾门控、长切分、收尾/flush 异常、BSS 队列满/失败/等价抑制/内联、空转写/ASR 异常/过短丢弃、生命周期与输入校验 |
-| `tests/test_local_models.py` | 9 | 本地模型路径/环境覆盖/fail-closed、缺依赖错误、WeSep 多参考匹配与后端转发、CAM++ fbank 特征、模型下载脚本校验 |
+| `tests/test_local_models.py` | 10 | 本地模型路径/环境覆盖/fail-closed、缺依赖错误、FunASR `disable_pbar`/`rtf_avg_log_enabled` 接线、WeSep 多参考匹配与后端转发、CAM++ fbank 特征、模型下载脚本校验 |
 | `tests/test_llm_correction.py` | 27（含参数化） | prompt 加载/防注入、`llm_*` 配置校验、OpenAI 兼容客户端请求/解析/错误路径、loopback HTTP + 引擎 roundtrip、Floor 联动、recent context、BSS 纠错、失败/空输出回退、启用配置缺 corrector 报错 |
 | `tests/test_voiceprint_store.py` | 5 | 参考音频编号命名/碰撞规避/legacy 回退/0600 权限/重采样、`enroll_speaker.py` 重复 `--wav` 多模板持久化与失败回滚 |
-| **合计** | **141（137 passed, 4 skipped）** | |
+| **合计** | **142（138 passed, 4 skipped）** | |
 
 覆盖率摘要（详见 `artifacts/coverage.txt`）：
 

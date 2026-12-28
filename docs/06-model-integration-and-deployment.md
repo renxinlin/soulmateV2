@@ -1,6 +1,6 @@
 # 真实模型接入与部署说明
 
-- 版本：v1.3（2026-12-26）
+- 版本：v1.4（2026-12-28）
 - 适用范围：将 `src/rvi` 的无模型编排引擎接入真实 FSMN-VAD / Nemotron-3-Diarization / WeSep Online BSRNN / MossFormer2 / SenseVoiceSmall / 声纹 ONNX / 真机 AEC 时的集成方式、线程模型、资源约束与发布门禁；以及可选的服务端 LLM 转写纠错尾模块配置。
 - 重要声明：2026-12-24 已将全部模型权重下载到项目 `models/`，所有模型后端默认离线加载项目本地权重，并在当前 4 核 CPU 环境完成真实权重推理 smoke 验证（详见 `docs/07-local-models-and-verification.md` 与 `artifacts/local_models_verification.json`）以及端到端说话场景延时验证（6/6 场景通过，详见 `docs/08-e2e-latency-and-scenarios.md` 与 `artifacts/e2e_latency_report.json`）。2026-12-26 新增服务端 LLM 转写纠错尾模块，仅完成 loopback mock 契约验证（`docs/09`、`artifacts/llm_correction_verification.json`），**未调用真实 LLM**；同日本地实现多声纹注册与 TSE 多参考匹配并完成 CPU 样本语料 smoke（`docs/10`、`artifacts/multi_voiceprint_verification.json`），**不代表真实多说话人麦克风/GPU 门禁**。上述验证仅覆盖 CPU 短样例/模拟契约，**不代表 GPU/真机精度、时延、显存与发布门禁验收**；本文件第 8 节门禁仍为 pending，严禁以 CPU 实测、smoke 或仿真结果替代。
 - 离线加载约定：权重目录由 `rvi.models` 统一解析，默认 `<project>/models`，可用 `RVI_MODELS_DIR` 覆盖；缺失时后端抛出 `BackendUnavailableError` 并提示运行 `python3 scripts/download_models.py`，不自动联网下载。适配器合约测试（`tests/test_real_adapters.py` 等）仍使用注入 fake model/processor/session，不冒充真实推理。
@@ -69,6 +69,7 @@ vad = FsmnVadBackend(          # 默认从 <project>/models/vad/fsmn-vad 加载
 - 适配器按 20 帧（200 ms）累积后调用 `model.generate(input=audio, cache=cache, is_final=..., chunk_size=200, dynamic_silence=False)`，解析 `[[beg,end]] / [[beg,-1]] / [[-1,end]] / []` 四类毫秒事件并转换为 10 ms `VadFrame` 队列。
 - 显式 `dynamic_silence=False`（D-08，2026-12-24）：FunASR 1.4.30 `inference()` 在未传 `max_end_silence_time` 时默认 `dynamic_silence=True`（短句 2 s 动态静音调度），与引擎 `end_silence_ms=500` 叠加会使短句端点音频延迟达到约 2.6 s；显式关闭后使用模型 config 固定 `max_end_silence_time=800 ms`，同场景端点音频延迟约 1.38 s。修改阈值/config 前必须重测端到端端点延迟。
 - 由于 200 ms 分块，VAD 标签存在固定约 200 ms 出队延迟；端点状态机使用采样点时间轴对齐，不受墙钟影响。端到端时延门禁必须包含该延迟，且需计入 VAD 固定结束静音窗、引擎 `end_silence_ms` 与 `post_roll_ms` 的叠加（CPU 实测构成见 `docs/08` 第 5.1 节）。
+- `rtf_avg` 日志：FunASR `AutoModel` 默认启用 tqdm 进度条并在末尾打印 `rtf_avg: ...`；本适配器与 `SenseVoiceAsrBackend` 默认传 `disable_pbar=True`（由 `EngineConfig.rtf_avg_log_enabled=False` 控制，或直接构造时传 `rtf_avg_log_enabled=True` 开启）。麦克风入口可用 `--rtf-avg-log` / `RVI_RTF_AVG_LOG=1` 临时开启；开启仅影响诊断输出，不改变模型推理。
 - `flush()`：若有未满 200 ms 的尾部音频，携带 `is_final=True` 调用模型并结算；若恰好整除且已处理过音频，会以空输入再调用一次 `is_final=True` 关闭模型内部尾部事件；再次 `flush()` 返回空。
 - 适配器把 `funasr` 缺失/加载失败转为 `BackendUnavailableError`；无 GPU 时可在 CPU 运行，不占用显存。
 - 模型首次 `process_frame` 到第 20 帧时才懒加载（CPU 实测首次加载约 7.4 s），预热需送入至少 200 ms 静音（建议 1 s）。
@@ -164,7 +165,7 @@ asr = SenseVoiceAsrBackend(          # 默认从 <project>/models/asr/sensevoice
 )
 ```
 
-- 适配器调用 `model.generate(input=audio, language=..., use_itn=..., batch_size_s=...)`，从返回 list/dict 提取原始文本，解析 `<|zh|><|HAPPY|><|Speech|>...` 标签得到 `language/emotion/events`，再经 `rich_transcription_postprocess` 清洗（未安装 FunASR 时回退为去标签）；重复的语言/情感标签只取首个，不进入 `events`。
+- 适配器调用 `model.generate(input=audio, language=..., use_itn=..., batch_size_s=...)`，从返回 list/dict 提取原始文本，解析 `<|zh|><|HAPPY|><|Speech|>...` 标签得到 `language/emotion/events`，再经 `rich_transcription_postprocess` 清洗（未安装 FunASR 时回退为去标签）；重复的语言/情感标签只取首个，不进入 `events`。默认 `disable_pbar=True`，`rtf_avg` 进度日志由 `EngineConfig.rtf_avg_log_enabled` 控制（默认关闭）。
 - 语言：SenseVoice 支持 zh / yue / en / ja / ko 与 auto；输出为分段级最终结果，**非原生流式**，中间 partial 不在本期范围。依赖 VAD/端点切分，单段过长会显著增加延迟；引擎默认 `max_utterance_ms=12000`，需确保送入 ASR 的单段音频通常 ≤ 10 s（官方建议 SenseVoice 处理短句）。
 - 官方基准 10 s 音频 GPU 推理约 70 ms，仅作量级参考；真实目标硬件需测 P50/P95。
 - 长音频/热词/标点：`use_itn=True` 启用逆文本正规化；如需热词或更强标点，需在适配器层扩展 FunASR 参数或在后处理接入，不得伪称现有适配器已支持。

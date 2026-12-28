@@ -27,6 +27,7 @@ class FsmnVadBackend:
         sample_rate: int = 16000,
         frame_ms: int = 10,
         chunk_ms: int = 200,
+        rtf_avg_log_enabled: bool = False,
     ) -> None:
         if frame_ms <= 0 or chunk_ms <= 0 or chunk_ms % frame_ms != 0:
             raise ValueError("chunk_ms must be a positive multiple of frame_ms")
@@ -36,6 +37,7 @@ class FsmnVadBackend:
         self.sample_rate = sample_rate
         self.frame_ms = frame_ms
         self.chunk_ms = chunk_ms
+        self.rtf_avg_log_enabled = bool(rtf_avg_log_enabled)
         self._chunk_frames = chunk_ms // frame_ms
         self._loaded = model is not None
         self.reset()
@@ -77,6 +79,7 @@ class FsmnVadBackend:
                 model=model_ref,
                 device=self._device,
                 disable_update=True,
+                disable_pbar=not self.rtf_avg_log_enabled,
             )
             self._loaded = True
         except Exception as exc:  # pragma: no cover

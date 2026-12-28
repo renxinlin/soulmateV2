@@ -172,3 +172,20 @@
 5. 边界：真实模型检查仅 CPU 样本语料 smoke，**不代表真实多说话人麦克风/GPU 精度、时延或发布门禁**；`identity_min_score=0.70` 与 `tse_min_cue_similarity=0.50` 需在目标设备真实音频上校准；GPU/真机门禁保持 pending。
 6. 代码推送：使用临时 `GIT_ASKPASS` 与 `git -c http.version=HTTP/1.1 -c http.postBuffer=52428800 push origin main` 推送；临时脚本用后删除，未在仓库/`.git/config` 写入任何 Token。
 
+
+## P9 FunASR rtf_avg 日志配置开关（2026-12-28）
+
+1. 需求：将 FunASR 推理输出的 `rtf_avg` 日志改为由配置决定是否开启，默认不开启。
+2. 来源定位：仓库源码无 `rtf_avg` 字符串；该输出来自 FunASR `AutoModel.inference()` 的 tqdm 进度条（`pbar.set_description(f"rtf_avg: ...")`），受 `AutoModel(..., disable_pbar=...)` 控制。项目内 `FsmnVadBackend` 与 `SenseVoiceAsrBackend` 构造 `AutoModel` 时未传 `disable_pbar`，FunASR 默认开启。
+3. 代码改动：
+   - `EngineConfig` 新增 `rtf_avg_log_enabled: bool = False`；
+   - `FsmnVadBackend` / `SenseVoiceAsrBackend` 新增同名构造参数（默认 `False`），构造 `AutoModel` 时传 `disable_pbar=not rtf_avg_log_enabled`；
+   - `local_runtime.build_local_backends()` 将 `cfg.rtf_avg_log_enabled` 透传给 VAD/ASR 后端；
+   - `scripts/run_microphone.py` 新增 `--rtf-avg-log/--no-rtf-avg-log`（默认读取 `RVI_RTF_AVG_LOG`，未设置则关闭）并写入 `EngineConfig`。
+4. 测试与验证：
+   - `tests/test_config_and_audio.py` 增加默认 `rtf_avg_log_enabled is False` 断言；`tests/test_local_models.py` 新增 fake `AutoModel` 用例（默认两个后端均 `disable_pbar=True`，开启后为 `False`）并断言 `build_local_backends` 配置透传；
+   - `python3 -m compileall -q src scripts tests` 通过；`python3 -m pytest -o addopts="" -q` → **138 passed, 4 skipped**（142 收集项）；
+   - 真实本地模型 CPU smoke（子进程捕获 stdout/stderr）：`FsmnVadBackend` 默认 0 行 `rtf_avg`、开启后打印 6 行 `rtf_avg`；`SenseVoiceAsrBackend` 默认 0 行、开启后打印 2 行；
+   - `scripts/run_microphone.py --help` 与 `_parse_args`/`_build_engine_config` 冒烟通过（默认关闭、`--rtf-avg-log` 开启、`--no-rtf-avg-log` 关闭、`RVI_RTF_AVG_LOG=1` 开启）。
+5. 文档：同步 `README.md`、`docs/01`、`docs/04`、`docs/05`（本节）、`docs/06`。
+6. 边界：仅控制 FunASR tqdm 进度条/`rtf_avg` 诊断输出，不改变推理结果、时延或 GPU/真机验收状态；GPU/真机门禁保持 pending。

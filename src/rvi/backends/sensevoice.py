@@ -69,6 +69,7 @@ class SenseVoiceAsrBackend:
         use_itn: bool = True,
         batch_size_s: int = 60,
         sample_rate: int = 16000,
+        rtf_avg_log_enabled: bool = False,
     ) -> None:
         if batch_size_s <= 0:
             raise ValueError("batch_size_s must be positive")
@@ -80,6 +81,7 @@ class SenseVoiceAsrBackend:
         self.use_itn = bool(use_itn)
         self.batch_size_s = int(batch_size_s)
         self.sample_rate = sample_rate
+        self.rtf_avg_log_enabled = bool(rtf_avg_log_enabled)
         self._loaded = model is not None
 
     def _ensure_loaded(self) -> None:
@@ -105,6 +107,7 @@ class SenseVoiceAsrBackend:
                 model=model_ref,
                 device=self._device,
                 disable_update=True,
+                disable_pbar=not self.rtf_avg_log_enabled,
             )
             self._loaded = True
         except Exception as exc:  # pragma: no cover

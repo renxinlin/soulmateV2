@@ -95,6 +95,9 @@ class EngineConfig:
     llm_context_turns: int = 2
     llm_glossary: Tuple[str, ...] = ()
 
+    # Diagnostics / logging
+    rtf_avg_log_enabled: bool = False
+
     def __post_init__(self) -> None:
         if self.sample_rate != DEFAULT_SAMPLE_RATE:
             raise ValueError("MVP pipeline is fixed at 16000 Hz mono input")

@@ -31,6 +31,7 @@ def test_default_config_derived_values() -> None:
     assert "ok" in cfg.backchannels
     assert "OK" not in cfg.backchannels
     assert cfg.tse_min_cue_similarity == 0.5
+    assert cfg.rtf_avg_log_enabled is False
 
 
 def test_config_valid_custom_override() -> None:

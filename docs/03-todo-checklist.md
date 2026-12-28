@@ -113,9 +113,17 @@
 - [x] M10-9 文档留档 `docs/10-multi-voiceprint-enrollment-and-tse.md`，同步 `README`、`docs/01`、`docs/03`、`docs/04`、`docs/05`、`docs/06`
 - [!] M10-10 真实多说话人麦克风/GPU 场景的多声纹识别率、`identity_min_score` 与 `tse_min_cue_similarity` 阈值校准、参考库规模上限与 8 小时稳定性验收——**待目标设备真实音频，未完成**
 
+## M11 FunASR rtf_avg 日志配置开关（2026-12-28）
+
+- [x] M11-1 `EngineConfig` 新增 `rtf_avg_log_enabled: bool = False`
+- [x] M11-2 `FsmnVadBackend` / `SenseVoiceAsrBackend` 透传 `disable_pbar=not rtf_avg_log_enabled` 到 FunASR `AutoModel`；`build_local_backends` 按配置接线
+- [x] M11-3 `scripts/run_microphone.py` 新增 `--rtf-avg-log/--no-rtf-avg-log` 与 `RVI_RTF_AVG_LOG`（默认关闭）
+- [x] M11-4 测试与验证：新增 fake `AutoModel` 断言与配置默认断言；全量 `pytest` **138 passed, 4 skipped**（142 收集项）；真实本地 VAD/ASR CPU smoke 默认 0 行 `rtf_avg`、开启后打印
+- [x] M11-5 文档同步 `README`、`docs/01`、`docs/04`、`docs/05`、`docs/06`
+
 ## 当前结论
 
-- 仿真/合约、本地真实权重 CPU smoke（8/8）、端到端场景验证（6/6）与多声纹/TSE 多参考验证（5/5）：M0～M10 已完成；全量 `pytest` **137 passed, 4 skipped**（新增 M9 LLM 尾模块 27 用例、M10 多声纹/存储/引擎用例 12 个）；demo/benchmark 通过。
+- 仿真/合约、本地真实权重 CPU smoke（8/8）、端到端场景验证（6/6）、多声纹/TSE 多参考验证（5/5）与 rtf_avg 日志开关验证：M0～M11 已完成；全量 `pytest` **138 passed, 4 skipped**（142 收集项；新增 M9 LLM 尾模块 27 用例、M10 多声纹/存储/引擎用例 12 个、M11 rtf_avg 日志开关用例 1 个）；demo/benchmark 通过。
 - 多声纹能力：注册库支持同一说话人多条模板（JSON v2，兼容 v1），TSE 支持多参考匹配与最佳模板 cue；本地真实 CPU smoke 验证跨音频同人 cosine=0.667、异人 0.067、多参考 TSE SI-SDR +15.61 dB。**真实多说话人麦克风/GPU 场景的阈值校准仍为 pending**，不得以样本 CPU smoke 替代真机门禁。
 - LLM 转写纠错尾模块（M9）已完成代码、prompt、配置接入、自动化测试与 loopback mock 契约验证（4/4）；**真实 LLM 服务端效果/时延/可用性仍为 pending**，不得以 mock 结果宣称真实纠错精度。
 - CPU 端到端参考数据：端点音频延迟 1078–1485 ms、热单说话人 1555 ms、TSE 热 7101 ms、BSS 异步 49.1 s、打断 500 ms，均不构成 GPU/真机门禁通过。

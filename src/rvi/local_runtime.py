@@ -50,13 +50,21 @@ def build_local_backends(
     voiceprint = OnnxVoiceprintBackend()
     return LocalBackends(
         aec=LoopbackAec(),
-        vad=FsmnVadBackend(device=device, sample_rate=cfg.sample_rate),
+        vad=FsmnVadBackend(
+            device=device,
+            sample_rate=cfg.sample_rate,
+            rtf_avg_log_enabled=cfg.rtf_avg_log_enabled,
+        ),
         diarization=NemotronDiarizationBackend(
             device_map=device_map,
             sample_rate=cfg.sample_rate,
             frame_ms=cfg.diar_frame_ms,
         ),
-        asr=SenseVoiceAsrBackend(device=device, sample_rate=cfg.sample_rate),
+        asr=SenseVoiceAsrBackend(
+            device=device,
+            sample_rate=cfg.sample_rate,
+            rtf_avg_log_enabled=cfg.rtf_avg_log_enabled,
+        ),
         voiceprint=voiceprint,
         tse=WesepOnlineBsrnnBackend(
             sample_rate=cfg.sample_rate,

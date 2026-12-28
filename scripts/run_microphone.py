@@ -70,6 +70,13 @@ from rvi.voiceprint_store import (  # noqa: E402
 DEFAULT_REGISTRY = ROOT / "artifacts" / "voiceprints.json"
 
 
+def _env_flag(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
 def _default_registry_path() -> Path:
     return Path(
         os.environ.get("RVI_VOICEPRINT_REGISTRY", str(DEFAULT_REGISTRY))
@@ -97,6 +104,15 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--device-map",
         default=None,
         help="Diarization device_map（默认与 --device 一致）",
+    )
+    parser.add_argument(
+        "--rtf-avg-log",
+        action=argparse.BooleanOptionalAction,
+        default=_env_flag("RVI_RTF_AVG_LOG"),
+        help=(
+            "打印 FunASR tqdm 进度条与 rtf_avg 日志（默认关闭；"
+            "可用 --rtf-avg-log 或 RVI_RTF_AVG_LOG=1 开启）"
+        ),
     )
     parser.add_argument(
         "--duration",
@@ -228,6 +244,7 @@ def _build_engine_config(args: argparse.Namespace) -> EngineConfig:
             )
         enabled = bool(base_url and model)
     cfg = EngineConfig(
+        rtf_avg_log_enabled=bool(args.rtf_avg_log),
         llm_correction_enabled=enabled,
         llm_base_url=base_url,
         llm_model=model,

@@ -210,6 +210,48 @@ def test_campplus_feature_extractor_shape(monkeypatch, tmp_path) -> None:
     np.testing.assert_array_equal(first, second)
 
 
+def test_funasr_backends_disable_pbar_unless_configured(monkeypatch) -> None:
+    calls = []
+
+    class FakeAutoModel:
+        def __init__(self, **kwargs) -> None:
+            calls.append(dict(kwargs))
+
+    monkeypatch.setitem(
+        sys.modules, "funasr", SimpleNamespace(AutoModel=FakeAutoModel)
+    )
+
+    vad = FsmnVadBackend(model_name="/unused/vad")
+    vad._ensure_model()
+    asr = SenseVoiceAsrBackend(model_name="/unused/asr")
+    asr._ensure_loaded()
+    assert calls[0]["disable_pbar"] is True
+    assert calls[1]["disable_pbar"] is True
+
+    vad_log = FsmnVadBackend(
+        model_name="/unused/vad", rtf_avg_log_enabled=True
+    )
+    vad_log._ensure_model()
+    asr_log = SenseVoiceAsrBackend(
+        model_name="/unused/asr", rtf_avg_log_enabled=True
+    )
+    asr_log._ensure_loaded()
+    assert calls[2]["disable_pbar"] is False
+    assert calls[3]["disable_pbar"] is False
+
+    from rvi.config import EngineConfig
+    from rvi.local_runtime import build_local_backends
+
+    default_backends = build_local_backends()
+    assert default_backends.vad.rtf_avg_log_enabled is False
+    assert default_backends.asr.rtf_avg_log_enabled is False
+    enabled_backends = build_local_backends(
+        EngineConfig(rtf_avg_log_enabled=True)
+    )
+    assert enabled_backends.vad.rtf_avg_log_enabled is True
+    assert enabled_backends.asr.rtf_avg_log_enabled is True
+
+
 def _load_download_models_script():
     path = Path(__file__).resolve().parents[1] / "scripts" / "download_models.py"
     spec = importlib.util.spec_from_file_location("download_models", path)

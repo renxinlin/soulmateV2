@@ -269,6 +269,7 @@ MIC 16 kHz ──► AudioRingBuffer ──► AEC + 残余回声/回声状态 �
 | `bss_queue_size` / `bss_max_sources` | 8 / 2 | 异步 BSS 队列与源上限 |
 | `wake_words` / `backchannels` | (“小伴”,) / 常见语气词 | Floor 规则 |
 | `active_dialog_window_ms` | 20000 | 连续对话窗口 |
+| `rtf_avg_log_enabled` | False | 是否打印 FunASR tqdm 进度条/rtf_avg 日志（默认关闭） |
 
 配置校验：`sample_rate` 固定 16000 Hz；帧长整除 chunk；`diar_chunk_ms` 为 `diar_frame_ms` 整数倍；`end_silence_ms >= diar_chunk_ms + process_ms`；各阈值在 `(0,1]`；`ring_seconds` 足以覆盖 `max_utterance_ms + end_silence_ms + pre_roll_ms + 2*diar_chunk_ms`。
 
