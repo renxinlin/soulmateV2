@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="407" viewBox="0 0 1240 407" font-family="'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', 'Source Han Sans SC', sans-serif">
+<rect x="0" y="0" width="1240" height="407" fill="#ffffff"/>
+<text x="24" y="34" font-size="20" font-weight="700" fill="#0f172a">s02_known_unknown_staggered · 2 人 · 已知 + 未知 错峰重叠</text>
+<text x="24" y="60" font-size="12.5"><tspan fill="#64748b" font-weight="400">route_reason: </tspan><tspan fill="#1d4ed8" font-weight="600">overlap_tse_residual_bss</tspan><tspan fill="#64748b" font-weight="400">   ·   degraded: </tspan><tspan fill="#15803d" font-weight="600">false</tspan><tspan fill="#64748b" font-weight="400">   ·   覆盖 </tspan><tspan fill="#0f172a" font-weight="600">2/2（coverage_ratio=1.00）</tspan><tspan fill="#64748b" font-weight="400">   ·   重叠帧占比 </tspan><tspan fill="#0f172a" font-weight="600">0.39</tspan></text>
+<line x1="430.0" y1="102" x2="430.0" y2="333" stroke="#eef2f7" stroke-width="1"/>
+<line x1="660.0" y1="102" x2="660.0" y2="333" stroke="#eef2f7" stroke-width="1"/>
+<line x1="890.0" y1="102" x2="890.0" y2="333" stroke="#eef2f7" stroke-width="1"/>
+<line x1="1120.0" y1="102" x2="1120.0" y2="333" stroke="#eef2f7" stroke-width="1"/>
+<text x="24" y="94" font-size="13" font-weight="700" fill="#0f172a">① 输入：说话人 × 时间（红色底纹 = ≥2 人同时说话的重叠段）</text>
+<rect x="476.0" y="100" width="276.0" height="84" fill="#ef4444" fill-opacity="0.07"/>
+<text x="35.3" y="127.0"><tspan fill="#2563eb" font-weight="700" font-size="13.0">alice</tspan><tspan fill="#64748b" font-weight="400" font-size="11.5"> · 已知（已注册）</tspan></text>
+<rect x="269.0" y="111.0" width="483.0" height="24" rx="5" fill="#2563eb" fill-opacity="0.92"/>
+<text x="277.0" y="127.0" font-size="12" fill="#ffffff">小伴，打开客厅的灯</text>
+<text x="42.8" y="165.0"><tspan fill="#ea580c" font-weight="700" font-size="13.0">dave</tspan><tspan fill="#64748b" font-weight="400" font-size="11.5"> · 未知（未注册）</tspan></text>
+<rect x="476.0" y="149.0" width="506.0" height="24" rx="5" fill="#ea580c" fill-opacity="0.92"/>
+<text x="484.0" y="165.0" font-size="12" fill="#ffffff">等等，先别开灯</text>
+<text x="188" y="199" font-size="11" fill="#64748b" text-anchor="end">同时说话人数</text>
+<rect x="269.0" y="188" width="207.0" height="12" fill="#cbd5e1"/>
+<rect x="476.0" y="188" width="276.0" height="12" fill="#fca5a5"/>
+<rect x="752.0" y="188" width="230.0" height="12" fill="#cbd5e1"/>
+<rect x="200.0" y="206" width="14" height="10" rx="2" fill="#cbd5e1"/>
+<text x="218.0" y="215" font-size="11" fill="#64748b">单人</text>
+<rect x="258.0" y="206" width="14" height="10" rx="2" fill="#fca5a5"/>
+<text x="276.0" y="215" font-size="11" fill="#64748b">2 人重叠</text>
+<rect x="339.8" y="206" width="14" height="10" rx="2" fill="#f87171"/>
+<text x="357.8" y="215" font-size="11" fill="#64748b">3 人重叠</text>
+<rect x="421.5" y="206" width="14" height="10" rx="2" fill="#dc2626"/>
+<text x="439.5" y="215" font-size="11" fill="#64748b">≥4 人重叠</text>
+<text x="24" y="237" font-size="13" font-weight="700" fill="#0f172a">② 输出：TSE / BSS / RAW 分支结果（引擎实际 turn.final）</text>
+<text x="92.5" y="268.0"><tspan fill="#1d4ed8" font-weight="700" font-size="12.5">TSE</tspan><tspan fill="#64748b" font-weight="400" font-size="12.5"> → alice</tspan></text>
+<rect x="269.0" y="252.0" width="713.0" height="24" rx="5" fill="#1d4ed8" fill-opacity="0.94"/>
+<text x="277.0" y="268.0" font-size="12" fill="#ffffff">「小伴，打开客厅的灯」</text>
+<text x="34.5" y="306.0"><tspan fill="#c2410c" font-weight="700" font-size="12.5">BSS</tspan><tspan fill="#64748b" font-weight="400" font-size="12.5"> → unknown_bss_1</tspan></text>
+<rect x="269.0" y="290.0" width="713.0" height="24" rx="5" fill="#c2410c" fill-opacity="0.94"/>
+<text x="277.0" y="306.0" font-size="12" fill="#ffffff">「等等，先别开灯」</text>
+<line x1="200" y1="333" x2="1212" y2="333" stroke="#94a3b8" stroke-width="1"/>
+<line x1="200.0" y1="333" x2="200.0" y2="339" stroke="#94a3b8" stroke-width="1"/>
+<text x="200.0" y="349" font-size="11" fill="#64748b" text-anchor="middle">0s</text>
+<line x1="315.0" y1="333" x2="315.0" y2="336" stroke="#94a3b8" stroke-width="1"/>
+<line x1="430.0" y1="333" x2="430.0" y2="339" stroke="#94a3b8" stroke-width="1"/>
+<text x="430.0" y="349" font-size="11" fill="#64748b" text-anchor="middle">1s</text>
+<line x1="545.0" y1="333" x2="545.0" y2="336" stroke="#94a3b8" stroke-width="1"/>
+<line x1="660.0" y1="333" x2="660.0" y2="339" stroke="#94a3b8" stroke-width="1"/>
+<text x="660.0" y="349" font-size="11" fill="#64748b" text-anchor="middle">2s</text>
+<line x1="775.0" y1="333" x2="775.0" y2="336" stroke="#94a3b8" stroke-width="1"/>
+<line x1="890.0" y1="333" x2="890.0" y2="339" stroke="#94a3b8" stroke-width="1"/>
+<text x="890.0" y="349" font-size="11" fill="#64748b" text-anchor="middle">3s</text>
+<line x1="1005.0" y1="333" x2="1005.0" y2="336" stroke="#94a3b8" stroke-width="1"/>
+<line x1="1120.0" y1="333" x2="1120.0" y2="339" stroke="#94a3b8" stroke-width="1"/>
+<text x="1120.0" y="349" font-size="11" fill="#64748b" text-anchor="middle">4s</text>
+<text x="24" y="373.0" font-size="11.5" fill="#334155">TSE 目标: 请求 1 / 成功 1 / 路段 1   ·   BSS 作业 1（残差输入 1） → 返回 1 路 / 路段 1   ·   已知泄漏丢弃 0   ·   BSS 反查恢复已知 0   ·   ASR 请求 2（tse 1 / bss 1 / raw 0）</text>
+<text x="24" y="391.0" font-size="11.5" fill="#334155">voiceprint_evidences 2   ·   raw_fallbacks 0   ·   missing_branches []   ·   uncovered_speakers []</text>
+</svg>

@@ -1,6 +1,18 @@
 """Backend protocols and implementations."""
 
 from .aec import LoopbackAec
+from .aec_device import (
+    AecDeviceConfig,
+    AlignmentAecBackend,
+    PassThroughAecBackend,
+    RefDelayLine,
+    RknnAecBackend,
+    SpeexAecBackend,
+    WebrtcAecBackend,
+    create_aec_backend,
+    detect_soc,
+    estimate_alignment_offset,
+)
 from .base import (
     AecBackend,
     AsrBackend,
@@ -42,6 +54,8 @@ from .wesep_tse import WesepOnnxRunner, WesepOnlineBsrnnBackend
 
 __all__ = [
     "AecBackend",
+    "AecDeviceConfig",
+    "AlignmentAecBackend",
     "AsrBackend",
     "AsrScriptEntry",
     "BackendUnavailableError",
@@ -56,9 +70,13 @@ __all__ = [
     "NemotronDiarizationBackend",
     "OnnxVoiceprintBackend",
     "OpenAICompatibleCorrector",
+    "PassThroughAecBackend",
+    "RefDelayLine",
+    "RknnAecBackend",
     "ScriptedAsrBackend",
     "ScriptedDiarizationBackend",
     "SenseVoiceAsrBackend",
+    "SpeexAecBackend",
     "SpectralBssBackend",
     "SpectralTseBackend",
     "SpectralVoiceprintBackend",
@@ -66,11 +84,15 @@ __all__ = [
     "TseBackend",
     "VadBackend",
     "VoiceprintBackend",
+    "WebrtcAecBackend",
     "WesepOnnxRunner",
     "WesepOnlineBsrnnBackend",
     "build_llm_corrector",
     "campplus_fbank_features",
     "classify_voice",
+    "create_aec_backend",
+    "detect_soc",
+    "estimate_alignment_offset",
     "mix_voices",
     "place_voice",
     "spectral_features",

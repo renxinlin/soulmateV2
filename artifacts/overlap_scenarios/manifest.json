@@ -1,0 +1,2559 @@
+{
+  "generated_by": "scripts/build_overlap_scenarios.py",
+  "description": "5 disjoint-band synthetic voices (known=alice/bob/carol, unknown=dave/robot) mixed into 2-5 speaker overlap scenarios; expected routing asserted against real VoiceInputEngine output.",
+  "sample_rate": 16000,
+  "voices": {
+    "alice": {
+      "role": "known",
+      "frequencies_hz": [
+        250.0,
+        350.0,
+        450.0
+      ],
+      "clean_audio": "clean/alice.wav",
+      "clean_duration_ms": 2000
+    },
+    "bob": {
+      "role": "known",
+      "frequencies_hz": [
+        900.0,
+        1050.0,
+        1200.0
+      ],
+      "clean_audio": "clean/bob.wav",
+      "clean_duration_ms": 2000
+    },
+    "carol": {
+      "role": "known",
+      "frequencies_hz": [
+        1700.0,
+        1900.0,
+        2100.0
+      ],
+      "clean_audio": "clean/carol.wav",
+      "clean_duration_ms": 2000
+    },
+    "dave": {
+      "role": "unknown",
+      "frequencies_hz": [
+        2500.0,
+        2800.0,
+        3100.0
+      ],
+      "clean_audio": "clean/dave.wav",
+      "clean_duration_ms": 2000
+    },
+    "robot": {
+      "role": "unknown",
+      "frequencies_hz": [
+        3400.0,
+        3600.0,
+        3800.0
+      ],
+      "clean_audio": "clean/robot.wav",
+      "clean_duration_ms": 2000
+    }
+  },
+  "enrollment_note": "默认声纹库注册 alice/bob/carol 的 clean 音频（2000ms）；dave/robot 未注册，只能由残差 BSS 产出",
+  "scenarios": [
+    {
+      "id": "s01_two_known_staggered",
+      "title": "2 人 · 已知×2 错峰重叠",
+      "duration_ms": 4300,
+      "enroll": [
+        "alice",
+        "bob",
+        "carol"
+      ],
+      "known_voices": [
+        "alice",
+        "bob"
+      ],
+      "unknown_voices": [],
+      "audio": "mix/s01_two_known_staggered.wav",
+      "diagram": "diagrams/s01_two_known_staggered.svg",
+      "clips": [
+        {
+          "voice": "alice",
+          "start_ms": 300,
+          "end_ms": 2300,
+          "known": true,
+          "text": "小伴，帮我查一下明天的天气"
+        },
+        {
+          "voice": "bob",
+          "start_ms": 1300,
+          "end_ms": 3300,
+          "known": true,
+          "text": "我也想知道会不会下雨"
+        }
+      ],
+      "solo_windows_ms": {
+        "alice": [
+          [
+            300,
+            1300
+          ]
+        ],
+        "bob": [
+          [
+            2300,
+            3300
+          ]
+        ]
+      },
+      "overlap_regions_ms": [
+        [
+          1300,
+          2300
+        ]
+      ],
+      "diar_slots": {
+        "alice": 0,
+        "bob": 1
+      },
+      "diar_script": [
+        [
+          300,
+          2300,
+          0
+        ],
+        [
+          1300,
+          3300,
+          1
+        ]
+      ],
+      "asr_script": [
+        [
+          "alice",
+          300,
+          2300,
+          "小伴，帮我查一下明天的天气"
+        ],
+        [
+          "bob",
+          1300,
+          3300,
+          "我也想知道会不会下雨"
+        ]
+      ],
+      "expected": {
+        "finals": [
+          {
+            "route_reason": "overlap_tse",
+            "degraded": false
+          }
+        ],
+        "tse_speakers": [
+          "alice",
+          "bob"
+        ],
+        "bss_segments": 0,
+        "detected": 2,
+        "covered": 2,
+        "uncovered": 0,
+        "missing": []
+      },
+      "result": {
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 54400,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 52800,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，帮我查一下明天的天气",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.3333333333333333,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "overlap_tse",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，帮我查一下明天的天气",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 54400
+              },
+              {
+                "speaker_id": "bob",
+                "text": "我也想知道会不会下雨",
+                "confidence": 0.9767352342605591,
+                "source": "tse",
+                "segment_id": "utt_0001:bob:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 54400
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "finals": [
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 54400,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 52800,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，帮我查一下明天的天气",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.3333333333333333,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "overlap_tse",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，帮我查一下明天的天气",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 54400
+              },
+              {
+                "speaker_id": "bob",
+                "text": "我也想知道会不会下雨",
+                "confidence": 0.9767352342605591,
+                "source": "tse",
+                "segment_id": "utt_0001:bob:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 54400
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "metrics": {
+          "utterances_finalized": 1,
+          "utterances_discarded": 0,
+          "overlap_utterances": 1,
+          "overlap_speakers_detected": 2,
+          "overlap_speakers_known": 2,
+          "overlap_speakers_covered": 2,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 1.0,
+          "overlap_segments_emitted": 2,
+          "voiceprint_evidences": 2,
+          "tse_targets_requested": 2,
+          "tse_targets_succeeded": 2,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_routes": 2,
+          "bss_jobs": 1,
+          "bss_input_is_residual": 1,
+          "bss_sources_returned": 0,
+          "bss_routes": 0,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "raw_fallbacks": 0,
+          "asr_requests": 2,
+          "asr_requests_tse": 2,
+          "asr_requests_bss": 0,
+          "asr_requests_raw": 0
+        }
+      }
+    },
+    {
+      "id": "s02_known_unknown_staggered",
+      "title": "2 人 · 已知 + 未知 错峰重叠",
+      "duration_ms": 4400,
+      "enroll": [
+        "alice",
+        "bob",
+        "carol"
+      ],
+      "known_voices": [
+        "alice"
+      ],
+      "unknown_voices": [
+        "dave"
+      ],
+      "audio": "mix/s02_known_unknown_staggered.wav",
+      "diagram": "diagrams/s02_known_unknown_staggered.svg",
+      "clips": [
+        {
+          "voice": "alice",
+          "start_ms": 300,
+          "end_ms": 2400,
+          "known": true,
+          "text": "小伴，打开客厅的灯"
+        },
+        {
+          "voice": "dave",
+          "start_ms": 1200,
+          "end_ms": 3400,
+          "known": false,
+          "text": "等等，先别开灯"
+        }
+      ],
+      "solo_windows_ms": {
+        "alice": [
+          [
+            300,
+            1200
+          ]
+        ],
+        "dave": [
+          [
+            2400,
+            3400
+          ]
+        ]
+      },
+      "overlap_regions_ms": [
+        [
+          1200,
+          2400
+        ]
+      ],
+      "diar_slots": {
+        "alice": 0,
+        "dave": 1
+      },
+      "diar_script": [
+        [
+          300,
+          2400,
+          0
+        ],
+        [
+          1200,
+          3400,
+          1
+        ]
+      ],
+      "asr_script": [
+        [
+          "alice",
+          300,
+          2400,
+          "小伴，打开客厅的灯"
+        ],
+        [
+          "dave",
+          1200,
+          3400,
+          "等等，先别开灯"
+        ]
+      ],
+      "expected": {
+        "finals": [
+          {
+            "route_reason": "overlap_tse_residual_bss",
+            "degraded": false
+          }
+        ],
+        "tse_speakers": [
+          "alice"
+        ],
+        "bss_segments": 1,
+        "detected": 2,
+        "covered": 2,
+        "uncovered": 0,
+        "missing": []
+      },
+      "result": {
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 56000,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 54400,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，打开客厅的灯",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.3870967741935484,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "overlap_tse_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，打开客厅的灯",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 56000
+              },
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "等等，先别开灯",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_1:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 56000
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "finals": [
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 56000,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 54400,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，打开客厅的灯",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.3870967741935484,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "overlap_tse_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，打开客厅的灯",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 56000
+              },
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "等等，先别开灯",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_1:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 56000
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "metrics": {
+          "utterances_finalized": 1,
+          "utterances_discarded": 0,
+          "overlap_utterances": 1,
+          "overlap_speakers_detected": 2,
+          "overlap_speakers_known": 1,
+          "overlap_speakers_covered": 2,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 1.0,
+          "overlap_segments_emitted": 2,
+          "voiceprint_evidences": 2,
+          "tse_targets_requested": 1,
+          "tse_targets_succeeded": 1,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_routes": 1,
+          "bss_jobs": 1,
+          "bss_input_is_residual": 1,
+          "bss_sources_returned": 1,
+          "bss_routes": 1,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "raw_fallbacks": 0,
+          "asr_requests": 2,
+          "asr_requests_tse": 1,
+          "asr_requests_bss": 1,
+          "asr_requests_raw": 0
+        }
+      }
+    },
+    {
+      "id": "s03_three_nested",
+      "title": "3 人 · 已知×1 + 未知×2 嵌套重叠",
+      "duration_ms": 4300,
+      "enroll": [
+        "alice",
+        "bob",
+        "carol"
+      ],
+      "known_voices": [
+        "alice"
+      ],
+      "unknown_voices": [
+        "dave",
+        "robot"
+      ],
+      "audio": "mix/s03_three_nested.wav",
+      "diagram": "diagrams/s03_three_nested.svg",
+      "clips": [
+        {
+          "voice": "alice",
+          "start_ms": 300,
+          "end_ms": 3300,
+          "known": true,
+          "text": "小伴，把今天下午的会议安排念一下"
+        },
+        {
+          "voice": "dave",
+          "start_ms": 1200,
+          "end_ms": 2200,
+          "known": false,
+          "text": "等等，我先确认下时间"
+        },
+        {
+          "voice": "robot",
+          "start_ms": 1800,
+          "end_ms": 2800,
+          "known": false,
+          "text": "会议改到四点了"
+        }
+      ],
+      "solo_windows_ms": {
+        "alice": [
+          [
+            300,
+            1200
+          ],
+          [
+            2800,
+            3300
+          ]
+        ],
+        "dave": [],
+        "robot": []
+      },
+      "overlap_regions_ms": [
+        [
+          1200,
+          2800
+        ]
+      ],
+      "diar_slots": {
+        "alice": 0,
+        "dave": 1,
+        "robot": 2
+      },
+      "diar_script": [
+        [
+          300,
+          3300,
+          0
+        ],
+        [
+          1200,
+          2200,
+          1
+        ],
+        [
+          1800,
+          2800,
+          2
+        ]
+      ],
+      "asr_script": [
+        [
+          "alice",
+          300,
+          3300,
+          "小伴，把今天下午的会议安排念一下"
+        ],
+        [
+          "dave",
+          1200,
+          2200,
+          "等等，我先确认下时间"
+        ],
+        [
+          "robot",
+          1800,
+          2800,
+          "会议改到四点了"
+        ]
+      ],
+      "expected": {
+        "finals": [
+          {
+            "route_reason": "overlap_tse_residual_bss",
+            "degraded": false
+          }
+        ],
+        "tse_speakers": [
+          "alice"
+        ],
+        "bss_segments": 2,
+        "detected": 3,
+        "covered": 3,
+        "uncovered": 0,
+        "missing": []
+      },
+      "result": {
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 54400,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 52800,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，把今天下午的会议安排念一下",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.5333333333333333,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "overlap_tse_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，把今天下午的会议安排念一下",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 54400
+              },
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "会议改到四点了",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_1:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 54400
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "等等，我先确认下时间",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_2:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 54400
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "finals": [
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 54400,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 52800,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，把今天下午的会议安排念一下",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.5333333333333333,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "overlap_tse_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，把今天下午的会议安排念一下",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 54400
+              },
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "会议改到四点了",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_1:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 54400
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "等等，我先确认下时间",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_2:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 54400
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "metrics": {
+          "utterances_finalized": 1,
+          "utterances_discarded": 0,
+          "overlap_utterances": 1,
+          "overlap_speakers_detected": 3,
+          "overlap_speakers_known": 1,
+          "overlap_speakers_covered": 3,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 1.0,
+          "overlap_segments_emitted": 3,
+          "voiceprint_evidences": 1,
+          "tse_targets_requested": 1,
+          "tse_targets_succeeded": 1,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_routes": 1,
+          "bss_jobs": 1,
+          "bss_input_is_residual": 1,
+          "bss_sources_returned": 2,
+          "bss_routes": 2,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "raw_fallbacks": 0,
+          "asr_requests": 3,
+          "asr_requests_tse": 1,
+          "asr_requests_bss": 2,
+          "asr_requests_raw": 0
+        }
+      }
+    },
+    {
+      "id": "s04_four_chain",
+      "title": "4 人 · 已知×2 + 未知×2 链式接力",
+      "duration_ms": 5800,
+      "enroll": [
+        "alice",
+        "bob",
+        "carol"
+      ],
+      "known_voices": [
+        "alice",
+        "bob"
+      ],
+      "unknown_voices": [
+        "dave",
+        "robot"
+      ],
+      "audio": "mix/s04_four_chain.wav",
+      "diagram": "diagrams/s04_four_chain.svg",
+      "clips": [
+        {
+          "voice": "alice",
+          "start_ms": 300,
+          "end_ms": 1900,
+          "known": true,
+          "text": "小伴，现在谁在会议室"
+        },
+        {
+          "voice": "bob",
+          "start_ms": 1100,
+          "end_ms": 2900,
+          "known": true,
+          "text": "我看看日程，十点有评审"
+        },
+        {
+          "voice": "dave",
+          "start_ms": 2600,
+          "end_ms": 4000,
+          "known": false,
+          "text": "我十点到"
+        },
+        {
+          "voice": "robot",
+          "start_ms": 3400,
+          "end_ms": 4800,
+          "known": false,
+          "text": "那我也参加"
+        }
+      ],
+      "solo_windows_ms": {
+        "alice": [
+          [
+            300,
+            1100
+          ]
+        ],
+        "bob": [
+          [
+            1900,
+            2600
+          ]
+        ],
+        "dave": [
+          [
+            2900,
+            3400
+          ]
+        ],
+        "robot": [
+          [
+            4000,
+            4800
+          ]
+        ]
+      },
+      "overlap_regions_ms": [
+        [
+          1100,
+          1900
+        ],
+        [
+          2600,
+          2900
+        ],
+        [
+          3400,
+          4000
+        ]
+      ],
+      "diar_slots": {
+        "alice": 0,
+        "bob": 1,
+        "dave": 2,
+        "robot": 3
+      },
+      "diar_script": [
+        [
+          300,
+          1900,
+          0
+        ],
+        [
+          1100,
+          2900,
+          1
+        ],
+        [
+          2600,
+          4000,
+          2
+        ],
+        [
+          3400,
+          4800,
+          3
+        ]
+      ],
+      "asr_script": [
+        [
+          "alice",
+          300,
+          1900,
+          "小伴，现在谁在会议室"
+        ],
+        [
+          "bob",
+          1100,
+          2900,
+          "我看看日程，十点有评审"
+        ],
+        [
+          "dave",
+          2600,
+          4000,
+          "我十点到"
+        ],
+        [
+          "robot",
+          3400,
+          4800,
+          "那我也参加"
+        ]
+      ],
+      "expected": {
+        "finals": [
+          {
+            "route_reason": "overlap_tse_residual_bss",
+            "degraded": false
+          }
+        ],
+        "tse_speakers": [
+          "alice",
+          "bob"
+        ],
+        "bss_segments": 2,
+        "detected": 4,
+        "covered": 4,
+        "uncovered": 0,
+        "missing": []
+      },
+      "result": {
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 78400,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 76800,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，现在谁在会议室",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.37777777777777777,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "overlap_tse_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，现在谁在会议室",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 78400
+              },
+              {
+                "speaker_id": "bob",
+                "text": "我看看日程，十点有评审",
+                "confidence": 0.9767352342605591,
+                "source": "tse",
+                "segment_id": "utt_0001:bob:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 78400
+              },
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "那我也参加",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_1:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 78400
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "我十点到",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_2:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 78400
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "finals": [
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 78400,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 76800,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，现在谁在会议室",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.37777777777777777,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "overlap_tse_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，现在谁在会议室",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 78400
+              },
+              {
+                "speaker_id": "bob",
+                "text": "我看看日程，十点有评审",
+                "confidence": 0.9767352342605591,
+                "source": "tse",
+                "segment_id": "utt_0001:bob:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 78400
+              },
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "那我也参加",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_1:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 78400
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "我十点到",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_2:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 78400
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "metrics": {
+          "utterances_finalized": 1,
+          "utterances_discarded": 0,
+          "overlap_utterances": 1,
+          "overlap_speakers_detected": 4,
+          "overlap_speakers_known": 2,
+          "overlap_speakers_covered": 4,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 1.0,
+          "overlap_segments_emitted": 4,
+          "voiceprint_evidences": 3,
+          "tse_targets_requested": 2,
+          "tse_targets_succeeded": 2,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_routes": 2,
+          "bss_jobs": 1,
+          "bss_input_is_residual": 1,
+          "bss_sources_returned": 2,
+          "bss_routes": 2,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "raw_fallbacks": 0,
+          "asr_requests": 4,
+          "asr_requests_tse": 2,
+          "asr_requests_bss": 2,
+          "asr_requests_raw": 0
+        }
+      }
+    },
+    {
+      "id": "s05_five_full_team",
+      "title": "5 人 · 已知×3 + 未知×2 满编接力",
+      "duration_ms": 7100,
+      "enroll": [
+        "alice",
+        "bob",
+        "carol"
+      ],
+      "known_voices": [
+        "alice",
+        "bob",
+        "carol"
+      ],
+      "unknown_voices": [
+        "dave",
+        "robot"
+      ],
+      "audio": "mix/s05_five_full_team.wav",
+      "diagram": "diagrams/s05_five_full_team.svg",
+      "clips": [
+        {
+          "voice": "alice",
+          "start_ms": 300,
+          "end_ms": 2100,
+          "known": true,
+          "text": "小伴，通知一下大家开会"
+        },
+        {
+          "voice": "bob",
+          "start_ms": 1100,
+          "end_ms": 3000,
+          "known": true,
+          "text": "收到，我马上到"
+        },
+        {
+          "voice": "carol",
+          "start_ms": 2800,
+          "end_ms": 4800,
+          "known": true,
+          "text": "我在路上了"
+        },
+        {
+          "voice": "dave",
+          "start_ms": 3700,
+          "end_ms": 5500,
+          "known": false,
+          "text": "帮我留个位置"
+        },
+        {
+          "voice": "robot",
+          "start_ms": 4500,
+          "end_ms": 6100,
+          "known": false,
+          "text": "会议资料发我一份"
+        }
+      ],
+      "solo_windows_ms": {
+        "alice": [
+          [
+            300,
+            1100
+          ]
+        ],
+        "bob": [
+          [
+            2100,
+            2800
+          ]
+        ],
+        "carol": [
+          [
+            3000,
+            3700
+          ]
+        ],
+        "dave": [],
+        "robot": [
+          [
+            5500,
+            6100
+          ]
+        ]
+      },
+      "overlap_regions_ms": [
+        [
+          1100,
+          2100
+        ],
+        [
+          2800,
+          3000
+        ],
+        [
+          3700,
+          5500
+        ]
+      ],
+      "diar_slots": {
+        "alice": 0,
+        "bob": 1,
+        "carol": 2,
+        "dave": 3,
+        "robot": 4
+      },
+      "diar_script": [
+        [
+          300,
+          2100,
+          0
+        ],
+        [
+          1100,
+          3000,
+          1
+        ],
+        [
+          2800,
+          4800,
+          2
+        ],
+        [
+          3700,
+          5500,
+          3
+        ],
+        [
+          4500,
+          6100,
+          4
+        ]
+      ],
+      "asr_script": [
+        [
+          "alice",
+          300,
+          2100,
+          "小伴，通知一下大家开会"
+        ],
+        [
+          "bob",
+          1100,
+          3000,
+          "收到，我马上到"
+        ],
+        [
+          "carol",
+          2800,
+          4800,
+          "我在路上了"
+        ],
+        [
+          "dave",
+          3700,
+          5500,
+          "帮我留个位置"
+        ],
+        [
+          "robot",
+          4500,
+          6100,
+          "会议资料发我一份"
+        ]
+      ],
+      "expected": {
+        "finals": [
+          {
+            "route_reason": "overlap_tse_residual_bss",
+            "degraded": false
+          }
+        ],
+        "tse_speakers": [
+          "alice",
+          "bob",
+          "carol"
+        ],
+        "bss_segments": 2,
+        "detected": 5,
+        "covered": 5,
+        "uncovered": 0,
+        "missing": []
+      },
+      "result": {
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 99200,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 97600,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，通知一下大家开会",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.5172413793103449,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "overlap_tse_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，通知一下大家开会",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "bob",
+                "text": "收到，我马上到",
+                "confidence": 0.9767352342605591,
+                "source": "tse",
+                "segment_id": "utt_0001:bob:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "carol",
+                "text": "我在路上了",
+                "confidence": 0.981759786605835,
+                "source": "tse",
+                "segment_id": "utt_0001:carol:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "帮我留个位置",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_1:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "会议资料发我一份",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_2:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "finals": [
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 99200,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 97600,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，通知一下大家开会",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.5172413793103449,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "overlap_tse_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，通知一下大家开会",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "bob",
+                "text": "收到，我马上到",
+                "confidence": 0.9767352342605591,
+                "source": "tse",
+                "segment_id": "utt_0001:bob:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "carol",
+                "text": "我在路上了",
+                "confidence": 0.981759786605835,
+                "source": "tse",
+                "segment_id": "utt_0001:carol:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "帮我留个位置",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_1:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "会议资料发我一份",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_2:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "metrics": {
+          "utterances_finalized": 1,
+          "utterances_discarded": 0,
+          "overlap_utterances": 1,
+          "overlap_speakers_detected": 5,
+          "overlap_speakers_known": 3,
+          "overlap_speakers_covered": 5,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 1.0,
+          "overlap_segments_emitted": 5,
+          "voiceprint_evidences": 4,
+          "tse_targets_requested": 3,
+          "tse_targets_succeeded": 3,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_routes": 3,
+          "bss_jobs": 1,
+          "bss_input_is_residual": 1,
+          "bss_sources_returned": 2,
+          "bss_routes": 2,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "raw_fallbacks": 0,
+          "asr_requests": 5,
+          "asr_requests_tse": 3,
+          "asr_requests_bss": 2,
+          "asr_requests_raw": 0
+        }
+      }
+    },
+    {
+      "id": "s06_five_capacity_overflow",
+      "title": "5 人 · 容量边界：仅 alice 已注册（1 已知 + 4 未知）",
+      "duration_ms": 7100,
+      "enroll": [
+        "alice"
+      ],
+      "known_voices": [
+        "alice"
+      ],
+      "unknown_voices": [
+        "bob",
+        "carol",
+        "dave",
+        "robot"
+      ],
+      "audio": "mix/s06_five_capacity_overflow.wav",
+      "diagram": "diagrams/s06_five_capacity_overflow.svg",
+      "clips": [
+        {
+          "voice": "alice",
+          "start_ms": 300,
+          "end_ms": 2100,
+          "known": true,
+          "text": "小伴，通知一下大家开会"
+        },
+        {
+          "voice": "bob",
+          "start_ms": 1100,
+          "end_ms": 3000,
+          "known": false,
+          "text": "收到，我马上到"
+        },
+        {
+          "voice": "carol",
+          "start_ms": 2800,
+          "end_ms": 4800,
+          "known": false,
+          "text": "我在路上了"
+        },
+        {
+          "voice": "dave",
+          "start_ms": 3700,
+          "end_ms": 5500,
+          "known": false,
+          "text": "帮我留个位置"
+        },
+        {
+          "voice": "robot",
+          "start_ms": 4500,
+          "end_ms": 6100,
+          "known": false,
+          "text": "会议资料发我一份"
+        }
+      ],
+      "solo_windows_ms": {
+        "alice": [
+          [
+            300,
+            1100
+          ]
+        ],
+        "bob": [
+          [
+            2100,
+            2800
+          ]
+        ],
+        "carol": [
+          [
+            3000,
+            3700
+          ]
+        ],
+        "dave": [],
+        "robot": [
+          [
+            5500,
+            6100
+          ]
+        ]
+      },
+      "overlap_regions_ms": [
+        [
+          1100,
+          2100
+        ],
+        [
+          2800,
+          3000
+        ],
+        [
+          3700,
+          5500
+        ]
+      ],
+      "diar_slots": {
+        "alice": 0,
+        "bob": 1,
+        "carol": 2,
+        "dave": 3,
+        "robot": 4
+      },
+      "diar_script": [
+        [
+          300,
+          2100,
+          0
+        ],
+        [
+          1100,
+          3000,
+          1
+        ],
+        [
+          2800,
+          4800,
+          2
+        ],
+        [
+          3700,
+          5500,
+          3
+        ],
+        [
+          4500,
+          6100,
+          4
+        ]
+      ],
+      "asr_script": [
+        [
+          "alice",
+          300,
+          2100,
+          "小伴，通知一下大家开会"
+        ],
+        [
+          "bob",
+          1100,
+          3000,
+          "收到，我马上到"
+        ],
+        [
+          "carol",
+          2800,
+          4800,
+          "我在路上了"
+        ],
+        [
+          "dave",
+          3700,
+          5500,
+          "帮我留个位置"
+        ],
+        [
+          "robot",
+          4500,
+          6100,
+          "会议资料发我一份"
+        ]
+      ],
+      "expected": {
+        "finals": [
+          {
+            "route_reason": "overlap_tse_residual_bss",
+            "degraded": true
+          }
+        ],
+        "tse_speakers": [
+          "alice"
+        ],
+        "bss_segments": 2,
+        "detected": 5,
+        "covered": 3,
+        "uncovered": 2,
+        "missing": [
+          "bss"
+        ]
+      },
+      "result": {
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 99200,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 97600,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，通知一下大家开会",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.5172413793103449,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": true,
+            "route_reason": "overlap_tse_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，通知一下大家开会",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "收到，我马上到",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_1:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "帮我留个位置",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_2:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              }
+            ],
+            "uncovered_speakers": [
+              "unknown_4",
+              "unknown_5"
+            ],
+            "missing_branches": [
+              "bss"
+            ]
+          }
+        ],
+        "finals": [
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 99200,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 97600,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，通知一下大家开会",
+            "identity_confidence": 0.9973848462104797,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.5172413793103449,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": true,
+            "route_reason": "overlap_tse_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，通知一下大家开会",
+                "confidence": 0.9973848462104797,
+                "source": "tse",
+                "segment_id": "utt_0001:alice:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "收到，我马上到",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_1:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "帮我留个位置",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_2:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 99200
+              }
+            ],
+            "uncovered_speakers": [
+              "unknown_4",
+              "unknown_5"
+            ],
+            "missing_branches": [
+              "bss"
+            ]
+          }
+        ],
+        "metrics": {
+          "utterances_finalized": 1,
+          "utterances_discarded": 0,
+          "overlap_utterances": 1,
+          "overlap_speakers_detected": 5,
+          "overlap_speakers_known": 1,
+          "overlap_speakers_covered": 3,
+          "uncovered_speakers": 2,
+          "coverage_ratio": 0.6,
+          "overlap_segments_emitted": 3,
+          "voiceprint_evidences": 4,
+          "tse_targets_requested": 1,
+          "tse_targets_succeeded": 1,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_routes": 1,
+          "bss_jobs": 1,
+          "bss_input_is_residual": 1,
+          "bss_sources_returned": 2,
+          "bss_routes": 2,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "raw_fallbacks": 0,
+          "asr_requests": 3,
+          "asr_requests_tse": 1,
+          "asr_requests_bss": 2,
+          "asr_requests_raw": 0
+        }
+      }
+    },
+    {
+      "id": "s07_three_full_overlap_no_solo",
+      "title": "3 人 · 完全同时重叠（无 600ms 独处证据）",
+      "duration_ms": 3400,
+      "enroll": [
+        "alice",
+        "bob",
+        "carol"
+      ],
+      "known_voices": [
+        "alice",
+        "bob",
+        "carol"
+      ],
+      "unknown_voices": [],
+      "audio": "mix/s07_three_full_overlap_no_solo.wav",
+      "diagram": "diagrams/s07_three_full_overlap_no_solo.svg",
+      "clips": [
+        {
+          "voice": "alice",
+          "start_ms": 300,
+          "end_ms": 2400,
+          "known": true,
+          "text": "小伴，现在几点了"
+        },
+        {
+          "voice": "bob",
+          "start_ms": 300,
+          "end_ms": 2400,
+          "known": true,
+          "text": "快三点了"
+        },
+        {
+          "voice": "carol",
+          "start_ms": 300,
+          "end_ms": 2400,
+          "known": true,
+          "text": "该出发了"
+        }
+      ],
+      "solo_windows_ms": {
+        "alice": [],
+        "bob": [],
+        "carol": []
+      },
+      "overlap_regions_ms": [
+        [
+          300,
+          2400
+        ]
+      ],
+      "diar_slots": {
+        "alice": 0,
+        "bob": 1,
+        "carol": 2
+      },
+      "diar_script": [
+        [
+          300,
+          2400,
+          0
+        ],
+        [
+          300,
+          2400,
+          1
+        ],
+        [
+          300,
+          2400,
+          2
+        ]
+      ],
+      "asr_script": [
+        [
+          "alice",
+          300,
+          2400,
+          "小伴，现在几点了"
+        ],
+        [
+          "bob",
+          300,
+          2400,
+          "快三点了"
+        ],
+        [
+          "carol",
+          300,
+          2400,
+          "该出发了"
+        ]
+      ],
+      "expected": {
+        "finals": [
+          {
+            "route_reason": "overlap_residual_bss",
+            "degraded": true
+          }
+        ],
+        "tse_speakers": [],
+        "bss_segments": 2,
+        "detected": 3,
+        "covered": 2,
+        "uncovered": 1,
+        "missing": [
+          "bss"
+        ]
+      },
+      "result": {
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 40000,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 38400,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，现在几点了",
+            "identity_confidence": 0.8747578859329224,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 1.0,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": true,
+            "route_reason": "overlap_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，现在几点了",
+                "confidence": 0.8747578859329224,
+                "source": "bss",
+                "segment_id": "utt_0001:alice:bss",
+                "fallback": true,
+                "route_reason": "bss_residual_recovery",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 40000
+              },
+              {
+                "speaker_id": "bob",
+                "text": "快三点了",
+                "confidence": 0.9783107042312622,
+                "source": "bss",
+                "segment_id": "utt_0001:bob:bss",
+                "fallback": true,
+                "route_reason": "bss_residual_recovery",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 40000
+              }
+            ],
+            "uncovered_speakers": [
+              "unknown_3"
+            ],
+            "missing_branches": [
+              "bss"
+            ]
+          }
+        ],
+        "finals": [
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 40000,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 38400,
+            "speaker_id": "alice",
+            "overlap": true,
+            "source": "mixed",
+            "text": "小伴，现在几点了",
+            "identity_confidence": 0.8747578859329224,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 1.0,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": true,
+            "route_reason": "overlap_residual_bss",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，现在几点了",
+                "confidence": 0.8747578859329224,
+                "source": "bss",
+                "segment_id": "utt_0001:alice:bss",
+                "fallback": true,
+                "route_reason": "bss_residual_recovery",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 40000
+              },
+              {
+                "speaker_id": "bob",
+                "text": "快三点了",
+                "confidence": 0.9783107042312622,
+                "source": "bss",
+                "segment_id": "utt_0001:bob:bss",
+                "fallback": true,
+                "route_reason": "bss_residual_recovery",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 40000
+              }
+            ],
+            "uncovered_speakers": [
+              "unknown_3"
+            ],
+            "missing_branches": [
+              "bss"
+            ]
+          }
+        ],
+        "metrics": {
+          "utterances_finalized": 1,
+          "utterances_discarded": 0,
+          "overlap_utterances": 1,
+          "overlap_speakers_detected": 3,
+          "overlap_speakers_known": 0,
+          "overlap_speakers_covered": 2,
+          "uncovered_speakers": 1,
+          "coverage_ratio": 0.6666666666666666,
+          "overlap_segments_emitted": 2,
+          "voiceprint_evidences": 0,
+          "tse_targets_requested": 0,
+          "tse_targets_succeeded": 0,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_routes": 0,
+          "bss_jobs": 1,
+          "bss_input_is_residual": 1,
+          "bss_sources_returned": 2,
+          "bss_routes": 2,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 2,
+          "raw_fallbacks": 0,
+          "asr_requests": 2,
+          "asr_requests_tse": 0,
+          "asr_requests_bss": 2,
+          "asr_requests_raw": 0
+        }
+      }
+    },
+    {
+      "id": "s08_sequential_baseline",
+      "title": "2 人 · 不重叠基线（顺序发言）",
+      "duration_ms": 4800,
+      "enroll": [
+        "alice",
+        "bob",
+        "carol"
+      ],
+      "known_voices": [
+        "alice",
+        "bob"
+      ],
+      "unknown_voices": [],
+      "audio": "mix/s08_sequential_baseline.wav",
+      "diagram": "diagrams/s08_sequential_baseline.svg",
+      "clips": [
+        {
+          "voice": "alice",
+          "start_ms": 300,
+          "end_ms": 1600,
+          "known": true,
+          "text": "小伴，现在几点了"
+        },
+        {
+          "voice": "bob",
+          "start_ms": 2400,
+          "end_ms": 3800,
+          "known": true,
+          "text": "快三点了"
+        }
+      ],
+      "solo_windows_ms": {
+        "alice": [
+          [
+            300,
+            1600
+          ]
+        ],
+        "bob": [
+          [
+            2400,
+            3800
+          ]
+        ]
+      },
+      "overlap_regions_ms": [],
+      "diar_slots": {
+        "alice": 0,
+        "bob": 1
+      },
+      "diar_script": [
+        [
+          300,
+          1600,
+          0
+        ],
+        [
+          2400,
+          3800,
+          1
+        ]
+      ],
+      "asr_script": [
+        [
+          "alice",
+          300,
+          1600,
+          "小伴，现在几点了"
+        ],
+        [
+          "bob",
+          2400,
+          3800,
+          "快三点了"
+        ]
+      ],
+      "expected": {
+        "finals": [
+          {
+            "route_reason": "single_speaker",
+            "degraded": false
+          },
+          {
+            "route_reason": "single_speaker",
+            "degraded": false
+          }
+        ],
+        "tse_speakers": [],
+        "bss_segments": 0,
+        "detected": 0,
+        "covered": 0,
+        "uncovered": 0,
+        "missing": []
+      },
+      "result": {
+        "events": [
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "tts_active": false
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 27200,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 25600,
+            "speaker_id": "alice",
+            "overlap": false,
+            "source": "raw",
+            "text": "小伴，现在几点了",
+            "identity_confidence": 0.9989428520202637,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.0,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "single_speaker",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，现在几点了",
+                "confidence": 0.9989428520202637,
+                "source": "raw",
+                "segment_id": "utt_0001:alice:raw",
+                "fallback": false,
+                "route_reason": "single_speaker",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 27200
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          },
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0002",
+            "start_sample": 33600,
+            "tts_active": false
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0002",
+            "start_sample": 33600,
+            "end_sample": 62400,
+            "speech_start_sample": 38400,
+            "speech_end_sample": 60800,
+            "speaker_id": "bob",
+            "overlap": false,
+            "source": "raw",
+            "text": "快三点了",
+            "identity_confidence": 0.9767352342605591,
+            "speaker_slot": 1,
+            "track_id": "track_2",
+            "overlap_ratio": 0.0,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "single_speaker",
+            "segments": [
+              {
+                "speaker_id": "bob",
+                "text": "快三点了",
+                "confidence": 0.9767352342605591,
+                "source": "raw",
+                "segment_id": "utt_0002:bob:raw",
+                "fallback": false,
+                "route_reason": "single_speaker",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 33600,
+                "end_sample": 62400
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "finals": [
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0001",
+            "start_sample": 0,
+            "end_sample": 27200,
+            "speech_start_sample": 4800,
+            "speech_end_sample": 25600,
+            "speaker_id": "alice",
+            "overlap": false,
+            "source": "raw",
+            "text": "小伴，现在几点了",
+            "identity_confidence": 0.9989428520202637,
+            "speaker_slot": 0,
+            "track_id": "track_1",
+            "overlap_ratio": 0.0,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "single_speaker",
+            "segments": [
+              {
+                "speaker_id": "alice",
+                "text": "小伴，现在几点了",
+                "confidence": 0.9989428520202637,
+                "source": "raw",
+                "segment_id": "utt_0001:alice:raw",
+                "fallback": false,
+                "route_reason": "single_speaker",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 0,
+                "end_sample": 27200
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          },
+          {
+            "type": "turn.final",
+            "utt_id": "utt_0002",
+            "start_sample": 33600,
+            "end_sample": 62400,
+            "speech_start_sample": 38400,
+            "speech_end_sample": 60800,
+            "speaker_id": "bob",
+            "overlap": false,
+            "source": "raw",
+            "text": "快三点了",
+            "identity_confidence": 0.9767352342605591,
+            "speaker_slot": 1,
+            "track_id": "track_2",
+            "overlap_ratio": 0.0,
+            "language": "zh",
+            "emotion": "neutral",
+            "events": [],
+            "revision": 1,
+            "degraded": false,
+            "route_reason": "single_speaker",
+            "segments": [
+              {
+                "speaker_id": "bob",
+                "text": "快三点了",
+                "confidence": 0.9767352342605591,
+                "source": "raw",
+                "segment_id": "utt_0002:bob:raw",
+                "fallback": false,
+                "route_reason": "single_speaker",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [],
+                "start_sample": 33600,
+                "end_sample": 62400
+              }
+            ],
+            "uncovered_speakers": [],
+            "missing_branches": []
+          }
+        ],
+        "metrics": {
+          "utterances_finalized": 2,
+          "utterances_discarded": 0,
+          "overlap_utterances": 0,
+          "overlap_speakers_detected": 0,
+          "overlap_speakers_known": 0,
+          "overlap_speakers_covered": 0,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 0.0,
+          "overlap_segments_emitted": 0,
+          "voiceprint_evidences": 4,
+          "tse_targets_requested": 0,
+          "tse_targets_succeeded": 0,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_routes": 0,
+          "bss_jobs": 0,
+          "bss_input_is_residual": 0,
+          "bss_sources_returned": 0,
+          "bss_routes": 0,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "raw_fallbacks": 0,
+          "asr_requests": 2,
+          "asr_requests_tse": 0,
+          "asr_requests_bss": 0,
+          "asr_requests_raw": 2
+        }
+      }
+    }
+  ]
+}

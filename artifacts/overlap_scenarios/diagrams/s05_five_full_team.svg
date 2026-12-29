@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="635" viewBox="0 0 1240 635" font-family="'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', 'Source Han Sans SC', sans-serif">
+<rect x="0" y="0" width="1240" height="635" fill="#ffffff"/>
+<text x="24" y="34" font-size="20" font-weight="700" fill="#0f172a">s05_five_full_team · 5 人 · 已知×3 + 未知×2 满编接力</text>
+<text x="24" y="60" font-size="12.5"><tspan fill="#64748b" font-weight="400">route_reason: </tspan><tspan fill="#1d4ed8" font-weight="600">overlap_tse_residual_bss</tspan><tspan fill="#64748b" font-weight="400">   ·   degraded: </tspan><tspan fill="#15803d" font-weight="600">false</tspan><tspan fill="#64748b" font-weight="400">   ·   覆盖 </tspan><tspan fill="#0f172a" font-weight="600">5/5（coverage_ratio=1.00）</tspan><tspan fill="#64748b" font-weight="400">   ·   重叠帧占比 </tspan><tspan fill="#0f172a" font-weight="600">0.52</tspan></text>
+<line x1="342.5" y1="102" x2="342.5" y2="561" stroke="#eef2f7" stroke-width="1"/>
+<line x1="485.1" y1="102" x2="485.1" y2="561" stroke="#eef2f7" stroke-width="1"/>
+<line x1="627.6" y1="102" x2="627.6" y2="561" stroke="#eef2f7" stroke-width="1"/>
+<line x1="770.1" y1="102" x2="770.1" y2="561" stroke="#eef2f7" stroke-width="1"/>
+<line x1="912.7" y1="102" x2="912.7" y2="561" stroke="#eef2f7" stroke-width="1"/>
+<line x1="1055.2" y1="102" x2="1055.2" y2="561" stroke="#eef2f7" stroke-width="1"/>
+<line x1="1197.7" y1="102" x2="1197.7" y2="561" stroke="#eef2f7" stroke-width="1"/>
+<text x="24" y="94" font-size="13" font-weight="700" fill="#0f172a">① 输入：说话人 × 时间（红色底纹 = ≥2 人同时说话的重叠段）</text>
+<rect x="356.8" y="100" width="142.5" height="198" fill="#ef4444" fill-opacity="0.07"/>
+<rect x="599.1" y="100" width="28.5" height="198" fill="#ef4444" fill-opacity="0.07"/>
+<rect x="727.4" y="100" width="256.6" height="198" fill="#ef4444" fill-opacity="0.07"/>
+<text x="35.3" y="127.0"><tspan fill="#2563eb" font-weight="700" font-size="13.0">alice</tspan><tspan fill="#64748b" font-weight="400" font-size="11.5"> · 已知（已注册）</tspan></text>
+<rect x="242.8" y="111.0" width="256.6" height="24" rx="5" fill="#2563eb" fill-opacity="0.92"/>
+<text x="250.8" y="127.0" font-size="12" fill="#ffffff">小伴，通知一下大家开会</text>
+<text x="50.4" y="165.0"><tspan fill="#7c3aed" font-weight="700" font-size="13.0">bob</tspan><tspan fill="#64748b" font-weight="400" font-size="11.5"> · 已知（已注册）</tspan></text>
+<rect x="356.8" y="149.0" width="270.8" height="24" rx="5" fill="#7c3aed" fill-opacity="0.92"/>
+<text x="364.8" y="165.0" font-size="12" fill="#ffffff">收到，我马上到</text>
+<text x="35.3" y="203.0"><tspan fill="#0e7490" font-weight="700" font-size="13.0">carol</tspan><tspan fill="#64748b" font-weight="400" font-size="11.5"> · 已知（已注册）</tspan></text>
+<rect x="599.1" y="187.0" width="285.1" height="24" rx="5" fill="#0e7490" fill-opacity="0.92"/>
+<text x="607.1" y="203.0" font-size="12" fill="#ffffff">我在路上了</text>
+<text x="42.8" y="241.0"><tspan fill="#ea580c" font-weight="700" font-size="13.0">dave</tspan><tspan fill="#64748b" font-weight="400" font-size="11.5"> · 未知（未注册）</tspan></text>
+<rect x="727.4" y="225.0" width="256.6" height="24" rx="5" fill="#ea580c" fill-opacity="0.92"/>
+<text x="735.4" y="241.0" font-size="12" fill="#ffffff">帮我留个位置</text>
+<text x="35.3" y="279.0"><tspan fill="#be123c" font-weight="700" font-size="13.0">robot</tspan><tspan fill="#64748b" font-weight="400" font-size="11.5"> · 未知（未注册）</tspan></text>
+<rect x="841.4" y="263.0" width="228.1" height="24" rx="5" fill="#be123c" fill-opacity="0.92"/>
+<text x="849.4" y="279.0" font-size="12" fill="#ffffff">会议资料发我一份</text>
+<text x="188" y="313" font-size="11" fill="#64748b" text-anchor="end">同时说话人数</text>
+<rect x="242.8" y="302" width="114.0" height="12" fill="#cbd5e1"/>
+<rect x="356.8" y="302" width="142.5" height="12" fill="#fca5a5"/>
+<rect x="499.3" y="302" width="99.8" height="12" fill="#cbd5e1"/>
+<rect x="599.1" y="302" width="28.5" height="12" fill="#fca5a5"/>
+<rect x="627.6" y="302" width="99.8" height="12" fill="#cbd5e1"/>
+<rect x="727.4" y="302" width="114.0" height="12" fill="#fca5a5"/>
+<rect x="841.4" y="302" width="42.8" height="12" fill="#f87171"/>
+<rect x="884.2" y="302" width="99.8" height="12" fill="#fca5a5"/>
+<rect x="983.9" y="302" width="85.5" height="12" fill="#cbd5e1"/>
+<rect x="200.0" y="320" width="14" height="10" rx="2" fill="#cbd5e1"/>
+<text x="218.0" y="329" font-size="11" fill="#64748b">单人</text>
+<rect x="258.0" y="320" width="14" height="10" rx="2" fill="#fca5a5"/>
+<text x="276.0" y="329" font-size="11" fill="#64748b">2 人重叠</text>
+<rect x="339.8" y="320" width="14" height="10" rx="2" fill="#f87171"/>
+<text x="357.8" y="329" font-size="11" fill="#64748b">3 人重叠</text>
+<rect x="421.5" y="320" width="14" height="10" rx="2" fill="#dc2626"/>
+<text x="439.5" y="329" font-size="11" fill="#64748b">≥4 人重叠</text>
+<text x="24" y="351" font-size="13" font-weight="700" fill="#0f172a">② 输出：TSE / BSS / RAW 分支结果（引擎实际 turn.final）</text>
+<text x="92.5" y="382.0"><tspan fill="#1d4ed8" font-weight="700" font-size="12.5">TSE</tspan><tspan fill="#64748b" font-weight="400" font-size="12.5"> → alice</tspan></text>
+<rect x="242.8" y="366.0" width="826.7" height="24" rx="5" fill="#1d4ed8" fill-opacity="0.94"/>
+<text x="250.8" y="382.0" font-size="12" fill="#ffffff">「小伴，通知一下大家开会」</text>
+<text x="107.0" y="420.0"><tspan fill="#1d4ed8" font-weight="700" font-size="12.5">TSE</tspan><tspan fill="#64748b" font-weight="400" font-size="12.5"> → bob</tspan></text>
+<rect x="242.8" y="404.0" width="826.7" height="24" rx="5" fill="#1d4ed8" fill-opacity="0.94"/>
+<text x="250.8" y="420.0" font-size="12" fill="#ffffff">「收到，我马上到」</text>
+<text x="92.5" y="458.0"><tspan fill="#1d4ed8" font-weight="700" font-size="12.5">TSE</tspan><tspan fill="#64748b" font-weight="400" font-size="12.5"> → carol</tspan></text>
+<rect x="242.8" y="442.0" width="826.7" height="24" rx="5" fill="#1d4ed8" fill-opacity="0.94"/>
+<text x="250.8" y="458.0" font-size="12" fill="#ffffff">「我在路上了」</text>
+<text x="34.5" y="496.0"><tspan fill="#c2410c" font-weight="700" font-size="12.5">BSS</tspan><tspan fill="#64748b" font-weight="400" font-size="12.5"> → unknown_bss_1</tspan></text>
+<rect x="242.8" y="480.0" width="826.7" height="24" rx="5" fill="#c2410c" fill-opacity="0.94"/>
+<text x="250.8" y="496.0" font-size="12" fill="#ffffff">「帮我留个位置」</text>
+<text x="34.5" y="534.0"><tspan fill="#c2410c" font-weight="700" font-size="12.5">BSS</tspan><tspan fill="#64748b" font-weight="400" font-size="12.5"> → unknown_bss_2</tspan></text>
+<rect x="242.8" y="518.0" width="826.7" height="24" rx="5" fill="#c2410c" fill-opacity="0.94"/>
+<text x="250.8" y="534.0" font-size="12" fill="#ffffff">「会议资料发我一份」</text>
+<line x1="200" y1="561" x2="1212" y2="561" stroke="#94a3b8" stroke-width="1"/>
+<line x1="200.0" y1="561" x2="200.0" y2="567" stroke="#94a3b8" stroke-width="1"/>
+<text x="200.0" y="577" font-size="11" fill="#64748b" text-anchor="middle">0s</text>
+<line x1="271.3" y1="561" x2="271.3" y2="564" stroke="#94a3b8" stroke-width="1"/>
+<line x1="342.5" y1="561" x2="342.5" y2="567" stroke="#94a3b8" stroke-width="1"/>
+<text x="342.5" y="577" font-size="11" fill="#64748b" text-anchor="middle">1s</text>
+<line x1="413.8" y1="561" x2="413.8" y2="564" stroke="#94a3b8" stroke-width="1"/>
+<line x1="485.1" y1="561" x2="485.1" y2="567" stroke="#94a3b8" stroke-width="1"/>
+<text x="485.1" y="577" font-size="11" fill="#64748b" text-anchor="middle">2s</text>
+<line x1="556.3" y1="561" x2="556.3" y2="564" stroke="#94a3b8" stroke-width="1"/>
+<line x1="627.6" y1="561" x2="627.6" y2="567" stroke="#94a3b8" stroke-width="1"/>
+<text x="627.6" y="577" font-size="11" fill="#64748b" text-anchor="middle">3s</text>
+<line x1="698.9" y1="561" x2="698.9" y2="564" stroke="#94a3b8" stroke-width="1"/>
+<line x1="770.1" y1="561" x2="770.1" y2="567" stroke="#94a3b8" stroke-width="1"/>
+<text x="770.1" y="577" font-size="11" fill="#64748b" text-anchor="middle">4s</text>
+<line x1="841.4" y1="561" x2="841.4" y2="564" stroke="#94a3b8" stroke-width="1"/>
+<line x1="912.7" y1="561" x2="912.7" y2="567" stroke="#94a3b8" stroke-width="1"/>
+<text x="912.7" y="577" font-size="11" fill="#64748b" text-anchor="middle">5s</text>
+<line x1="983.9" y1="561" x2="983.9" y2="564" stroke="#94a3b8" stroke-width="1"/>
+<line x1="1055.2" y1="561" x2="1055.2" y2="567" stroke="#94a3b8" stroke-width="1"/>
+<text x="1055.2" y="577" font-size="11" fill="#64748b" text-anchor="middle">6s</text>
+<line x1="1126.5" y1="561" x2="1126.5" y2="564" stroke="#94a3b8" stroke-width="1"/>
+<line x1="1197.7" y1="561" x2="1197.7" y2="567" stroke="#94a3b8" stroke-width="1"/>
+<text x="1197.7" y="577" font-size="11" fill="#64748b" text-anchor="middle">7s</text>
+<text x="24" y="601.0" font-size="11.5" fill="#334155">TSE 目标: 请求 3 / 成功 3 / 路段 3   ·   BSS 作业 1（残差输入 1） → 返回 2 路 / 路段 2   ·   已知泄漏丢弃 0   ·   BSS 反查恢复已知 0   ·   ASR 请求 5（tse 3 / bss 2 / raw 0）</text>
+<text x="24" y="619.0" font-size="11.5" fill="#334155">voiceprint_evidences 4   ·   raw_fallbacks 0   ·   missing_branches []   ·   uncovered_speakers []</text>
+</svg>
