@@ -167,7 +167,6 @@ def build_unknown_overlap_bss_async():
         {
             "speech.started": 1,
             "turn.final": 1,
-            "turn.revision": 1,
         },
     )
 
@@ -264,8 +263,9 @@ def run_once(build) -> dict:
             "overlap_utterances": int(metrics["overlap_utterances"]),
             "raw_routes": int(metrics["raw_routes"]),
             "tse_routes": int(metrics["tse_routes"]),
-            "bss_deferred_jobs": int(metrics["bss_deferred_jobs"]),
-            "bss_revisions_emitted": int(metrics["bss_revisions_emitted"]),
+            "bss_jobs": int(metrics["bss_jobs"]),
+            "bss_routes": int(metrics["bss_routes"]),
+            "raw_fallbacks": int(metrics["raw_fallbacks"]),
             "barge_in_candidates": int(metrics["barge_in_candidates"]),
             "echo_suppressed_frames": int(metrics["echo_suppressed_frames"]),
         },

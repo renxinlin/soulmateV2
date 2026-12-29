@@ -53,9 +53,39 @@ class VoiceProfile:
 
 
 @dataclass(frozen=True)
+class TseCapability:
+    """Optional capability declaration for a TSE backend."""
+
+    max_targets: int = 1
+    supports_batch: bool = False
+    supports_quality_score: bool = False
+
+
+@dataclass(frozen=True)
+class BssCapability:
+    """Optional capability declaration for a BSS backend."""
+
+    max_sources: int = 2
+    supports_streaming: bool = False
+
+
+@dataclass(frozen=True)
+class TseTargetResult:
+    speaker_key: str
+    audio: Optional[np.ndarray] = None
+    score: float = 1.0
+    cancel_gain: Optional[float] = None
+    error: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class BssSource:
     audio: np.ndarray
     confidence: float = 1.0
+    source_id: str = ""
+    quality: float = 0.0
+    activity_ms: int = 0
+    embedding: Optional[np.ndarray] = None
 
 
 @dataclass(frozen=True)
@@ -81,7 +111,15 @@ class SpeakerSegment:
     speaker_id: str
     text: str
     confidence: float = 0.0
-    source: str = ""
+    source: str = ""  # raw | tse | bss
+    segment_id: str = ""
+    fallback: bool = False
+    route_reason: str = ""
+    language: str = ""
+    emotion: str = ""
+    events: Tuple[str, ...] = ()
+    start_sample: int = 0
+    end_sample: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -165,40 +203,14 @@ class TurnFinalEvent:
     events: Tuple[str, ...] = ()
     revision: int = 1
     degraded: bool = False
-    trigger_dialogue: bool = False
-    floor_reason: str = ""
     route_reason: str = ""
     segments: Tuple[SpeakerSegment, ...] = ()
+    uncovered_speakers: Tuple[str, ...] = ()
+    missing_branches: Tuple[str, ...] = ()
     type: ClassVar[str] = "turn.final"
 
     def to_dict(self) -> dict:
         return event_to_dict(self)
-
-
-@dataclass(frozen=True)
-class TurnRevisionEvent:
-    utt_id: str
-    revision: int
-    revision_of: str
-    start_sample: int
-    end_sample: int
-    text: str
-    segments: Tuple[SpeakerSegment, ...]
-    source: str = "bss"
-    overlap: bool = True
-    trigger_dialogue: bool = False
-    floor_reason: str = "revision_only"
-    type: ClassVar[str] = "turn.revision"
-
-    def to_dict(self) -> dict:
-        return event_to_dict(self)
-
-
-@dataclass(frozen=True)
-class BssJobResult:
-    utt_id: str
-    segments: Tuple[SpeakerSegment, ...] = ()
-    error: Optional[str] = None
 
 
 EngineEvent = (
@@ -206,7 +218,6 @@ EngineEvent = (
     | BargeInCandidateEvent
     | UtteranceDiscardedEvent
     | TurnFinalEvent
-    | TurnRevisionEvent
 )
 
 
@@ -214,7 +225,7 @@ __all__: List[str] = [
     "AecResult",
     "AsrResult",
     "BargeInCandidateEvent",
-    "BssJobResult",
+    "BssCapability",
     "BssSource",
     "CorrectionContext",
     "DiarizationResult",
@@ -222,8 +233,9 @@ __all__: List[str] = [
     "IdentificationResult",
     "SpeakerSegment",
     "SpeechStartedEvent",
+    "TseCapability",
+    "TseTargetResult",
     "TurnFinalEvent",
-    "TurnRevisionEvent",
     "UtteranceDiscardedEvent",
     "VadFrame",
     "VoiceProfile",

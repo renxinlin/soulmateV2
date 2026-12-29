@@ -22,6 +22,7 @@ from typing import Any, Callable, List, Optional, Sequence, Tuple
 import numpy as np
 
 from ..models import require_model_file
+from ..types import TseCapability
 from .base import BackendUnavailableError
 
 # Local CAM++ CPU smoke measured same-speaker cosine ~0.667 and different
@@ -300,6 +301,15 @@ class WesepOnlineBsrnnBackend:
                 "requires the project-local reference bank"
             )
         return self._reference_runner.match_reference(cue)
+
+    def capability(self) -> TseCapability:
+        # The adapter extracts one target per call; the engine invokes it
+        # sequentially per confirmed speaker.
+        return TseCapability(
+            max_targets=8,
+            supports_batch=False,
+            supports_quality_score=False,
+        )
 
     def extract(
         self,

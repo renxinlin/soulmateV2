@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-24T01:56:55.838037+00:00",
+  "generated_at": "2026-12-29T09:45:52.162787+00:00",
   "verification_scope": "项目本地模型真实权重 CPU 推理 smoke 验证；不代表 GPU/真机时延、准确率或发布门禁验收",
   "environment": {
     "python": "3.12.16",
@@ -39,8 +39,8 @@
     "vad": {
       "name": "vad",
       "status": "passed",
-      "elapsed_s": 7.6,
-      "peak_rss_mb": 581.7,
+      "elapsed_s": 5.08,
+      "peak_rss_mb": 623.5,
       "metrics": {
         "audio_seconds": 3.71,
         "frames": 371,
@@ -53,8 +53,8 @@
     "asr": {
       "name": "asr",
       "status": "passed",
-      "elapsed_s": 11.0,
-      "peak_rss_mb": 2356.2,
+      "elapsed_s": 7.32,
+      "peak_rss_mb": 725.6,
       "metrics": {
         "utterances": {
           "speaker1": {
@@ -80,8 +80,8 @@
     "voiceprint": {
       "name": "voiceprint",
       "status": "passed",
-      "elapsed_s": 0.74,
-      "peak_rss_mb": 132.5,
+      "elapsed_s": 0.65,
+      "peak_rss_mb": 131.2,
       "metrics": {
         "embedding_dim": 192,
         "same_speaker_cosine": 0.6667,
@@ -101,8 +101,8 @@
     "aec": {
       "name": "aec",
       "status": "passed",
-      "elapsed_s": 0.13,
-      "peak_rss_mb": 44.4,
+      "elapsed_s": 0.12,
+      "peak_rss_mb": 50.4,
       "metrics": {
         "erle_db": 40.0,
         "echo_active": true,
@@ -117,8 +117,8 @@
     "tse": {
       "name": "tse",
       "status": "passed",
-      "elapsed_s": 5.2,
-      "peak_rss_mb": 564.9,
+      "elapsed_s": 3.64,
+      "peak_rss_mb": 240.0,
       "metrics": {
         "input_seconds": 3.72,
         "raw_mixture_si_sdr_db": -4.02,
@@ -126,15 +126,15 @@
         "si_sdr_improvement_db": 15.48,
         "output_samples": 59444,
         "unregistered_cue_rejected": true,
-        "inference_seconds": 4.51
+        "inference_seconds": 3.11
       },
       "summary": "WeSep BSRNN+ECAPA ONNX 目标说话人提取：SI-SDR -4.02dB → 11.45dB（+15.48dB），未注册 cue 正确拒绝"
     },
     "diarization": {
       "name": "diarization",
       "status": "passed",
-      "elapsed_s": 7.53,
-      "peak_rss_mb": 815.9,
+      "elapsed_s": 5.24,
+      "peak_rss_mb": 484.5,
       "metrics": {
         "audio_seconds": 4.2,
         "output_chunks": 18,
@@ -169,8 +169,8 @@
     "bss": {
       "name": "bss",
       "status": "passed",
-      "elapsed_s": 32.82,
-      "peak_rss_mb": 1260.5,
+      "elapsed_s": 20.93,
+      "peak_rss_mb": 914.2,
       "metrics": {
         "input_seconds": 2.0,
         "sources": 2,
@@ -181,15 +181,15 @@
           1,
           2
         ],
-        "inference_seconds": 32.67
+        "inference_seconds": 20.78
       },
-      "summary": "MossFormer2 本地 BSS：2s 混合 SI-SDR -4.93dB → 两路 10.61/13.45dB，耗时 32.7s"
+      "summary": "MossFormer2 本地 BSS：2s 混合 SI-SDR -4.93dB → 两路 10.61/13.45dB，耗时 20.8s"
     },
     "engine": {
       "name": "engine",
       "status": "passed",
-      "elapsed_s": 15.4,
-      "peak_rss_mb": 2888.9,
+      "elapsed_s": 10.61,
+      "peak_rss_mb": 2896.0,
       "metrics": {
         "audio_seconds": 4.52,
         "events": [
@@ -213,7 +213,7 @@
           "identities_resolved": 1,
           "asr_errors": 0,
           "tse_routes": 0,
-          "bss_deferred_jobs": 0
+          "bss_jobs": 0
         }
       },
       "summary": "全本地后端 VoiceInputEngine 单说话人闭环：AEC/VAD/Nemotron 分离/CAM++ 身份/ASR 全部走本地权重，speaker=spk1 conf=0.77，text=也不容易，也是呃五出六进，也经历了很多。"

@@ -130,7 +130,7 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--async-timeout",
         type=float,
         default=5.0,
-        help="停止时等待在途异步 BSS 修订的秒数（默认 5）",
+        help="停止时等待在途异步重叠分支（TSE→残差 BSS→分路 ASR）收敛的秒数（默认 5）",
     )
     parser.add_argument(
         "--registry",

@@ -354,8 +354,10 @@ def check_engine_integration(
     final = finals[0]
     assert final.text == _EXPECTED, f"unexpected final text: {final.text!r}"
     assert final.segments[0].text == _EXPECTED
-    assert final.trigger_dialogue is True
-    assert final.floor_reason == "wake_word"
+    assert final.segments[0].source == "raw"
+    assert final.segments[0].route_reason == "single_speaker"
+    assert final.revision == 1
+    assert final.route_reason == "single_speaker"
     assert _request_count(state) == before + 1
     request = _last_request(state)
     user = _user_json(request["payload"])
@@ -368,9 +370,9 @@ def check_engine_integration(
     metrics = {
         "final_text": final.text,
         "raw_text": _RAW_TRANSCRIPT,
-        "trigger_dialogue": bool(final.trigger_dialogue),
-        "floor_reason": final.floor_reason,
-        "glossary_contains_wake_word": True,
+        "revision": int(final.revision),
+        "route_reason": final.route_reason,
+        "glossary": list(user["glossary"]),
         "llm_correction_requests": metrics_snapshot["llm_correction_requests"],
         "llm_correction_changed": metrics_snapshot["llm_correction_changed"],
         "llm_correction_errors": metrics_snapshot["llm_correction_errors"],
@@ -381,7 +383,7 @@ def check_engine_integration(
     summary = (
         "配置驱动的 build_local_engine 自动装配服务端 corrector："
         f"ASR 原文“{_RAW_TRANSCRIPT}”经 HTTP 纠错为“{final.text}”，"
-        "并触发 wake_word Floor"
+        "输出不可变 turn.final（revision=1）"
     )
     return metrics, summary
 
@@ -403,7 +405,8 @@ def check_failure_fallback(
     final = finals[0]
     assert final.text == raw, f"fallback text mismatch: {final.text!r}"
     assert final.segments[0].text == raw
-    assert final.trigger_dialogue is True
+    assert final.revision == 1
+    assert final.route_reason == "single_speaker"
     assert metrics_snapshot["llm_correction_requests"] == 1
     assert metrics_snapshot["llm_correction_errors"] == 1
     assert metrics_snapshot["llm_correction_changed"] == 0
@@ -411,14 +414,15 @@ def check_failure_fallback(
         "http_status_injected": 503,
         "final_text": final.text,
         "raw_preserved": final.text == raw,
-        "trigger_dialogue": bool(final.trigger_dialogue),
+        "revision": int(final.revision),
+        "route_reason": final.route_reason,
         "llm_correction_requests": metrics_snapshot["llm_correction_requests"],
         "llm_correction_errors": metrics_snapshot["llm_correction_errors"],
         "llm_correction_changed": metrics_snapshot["llm_correction_changed"],
     }
     summary = (
         "mock 服务返回 HTTP 503 时，引擎回退保留原始 ASR 文本、"
-        "计数 llm_correction_errors=1 且主链路/Floor 不中断"
+        "计数 llm_correction_errors=1 且主链路不中断"
     )
     return metrics, summary
 

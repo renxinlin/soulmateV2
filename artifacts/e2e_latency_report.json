@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-12-24T04:30:13.580044+00:00",
+  "generated_at": "2026-12-29T09:43:58.891504+00:00",
   "verification_scope": "CPU 本地真实权重端到端说话场景实测（含冷启动、真实模型推理）；不代表 GPU/真机时延、准确率或发布门禁验收",
   "latency_definitions": {
     "endpoint_audio_latency_ms": "真实语音结束样本到 turn.final 发出所在 chunk 末尾的音频时间差；包含 FSMN-VAD 固定 800ms 结束确认、适配器一帧队列延迟、引擎 end_silence_ms=500 与 post_roll_ms=100",
-    "finalize_call_ms": "发出 turn.final 的那次 process_chunk 调用计算耗时（含 diar 尾块、TSE 路由、ASR）",
+    "finalize_call_ms": "发出 turn.final 的那次处理/收尾调用耗时（单说话人为 ASR；重叠收敛为逐个 TSE、残差 BSS、分路 ASR 的等待与收敛；异步重叠可能在 wait_async/close 发出）",
     "projected_e2e_ms": "endpoint_audio_latency_ms + finalize_call_ms；假设 20ms 块按实时节奏喂入且主链路无积压（主链路是否跟得上见 main_rtf 与 chunk p95/max）",
     "speech_started_audio_ms": "真实语音开始样本到 speech.started 发出所在 chunk 末尾的音频时间差",
     "barge_in_audio_ms": "真实近端说话开始样本到 barge_in.candidate 发出所在 chunk 末尾的音频时间差",
-    "bss_revision_wait_after_final_ms": "turn.final 已发出后，后台 BSS 完成并发出 turn.revision 的墙钟等待",
+    "overlap_async_wait_s": "流式音频喂完后 wait_async 与 close 阶段等待异步重叠分支（TSE→残差 BSS→分路 ASR）收敛的墙钟耗时；最终只输出一个不可变 turn.final，无 turn.revision",
     "main_rtf": "process_chunk 累计计算时间 / 音频时长；CPU 上 >1 表示处理速度慢于实时",
     "rtf_excluding_chunks_over_500ms": "剔除 >500ms 的块（模型首次加载/终结计算尖峰）后的累计计算时间 / 音频时长，仅用于观察稳定段主链路负载"
   },
@@ -56,33 +56,41 @@
     "bss_async": true,
     "bss_queue_size": 8,
     "bss_max_sources": 2,
+    "tse_max_targets": 8,
+    "tse_target_timeout_ms": 120000,
+    "overlap_join_timeout_ms": 180000,
+    "overlap_max_speakers": 8,
+    "speaker_min_active_ms": 100,
+    "source_min_rms": 0.0001,
+    "source_min_ms": 50,
+    "tse_residual_min_score": 0.5,
+    "residual_gain_mode": "unit",
+    "residual_cancel_gain_min": 0.0,
+    "residual_cancel_gain_max": 1.0,
+    "residual_min_rms": 0.001,
+    "residual_min_ms": 100,
+    "asr_max_concurrency": 1,
+    "asr_task_timeout_ms": 60000,
     "voiceprint_evidence_ms": 600,
     "voiceprint_min_enroll_ms": 1500,
     "identity_min_score": 0.7,
     "identity_min_margin": 0.08,
     "tse_use_enrolled_cue": true,
+    "tse_min_cue_similarity": 0.5,
     "voiceprint_min_rms": 0.0001,
     "echo_tail_ms": 200,
     "ring_seconds": 30,
-    "wake_words": [
-      "小伴"
-    ],
-    "backchannels": [
-      "嗯",
-      "嗯嗯",
-      "哦",
-      "啊",
-      "对",
-      "是的",
-      "好的",
-      "好",
-      "行",
-      "哈哈",
-      "ok",
-      "okay"
-    ],
-    "active_dialog_window_ms": 20000,
-    "require_wake_word_for_new_speaker": true
+    "llm_correction_enabled": false,
+    "llm_base_url": "",
+    "llm_model": "",
+    "llm_api_key_env": "RVI_LLM_API_KEY",
+    "llm_timeout_ms": 1500,
+    "llm_prompt": "general_zh",
+    "llm_temperature": 0.0,
+    "llm_max_tokens": 256,
+    "llm_context_turns": 2,
+    "llm_glossary": [],
+    "rtf_avg_log_enabled": false
   },
   "scenarios_run": [
     "single_short",
@@ -96,54 +104,54 @@
     "turn_count": 7,
     "turn_endpoint_audio_latency_ms": {
       "min": 1078.1,
-      "max": 1484.8
+      "max": 11024.8
     },
     "turn_finalize_call_ms": {
-      "min": 477.0,
-      "max": 12471.5
+      "min": 456.9,
+      "max": 112800.0
     },
     "turn_projected_e2e_ms": {
-      "min": 1555.1,
-      "max": 13956.3
+      "min": 1534.9,
+      "max": 123824.7
     },
     "barge_in_audio_ms": 500.0,
-    "barge_in_projected_ms": 507.4,
-    "main_rtf_max": 3.5543
+    "barge_in_projected_ms": 504.8,
+    "main_rtf_max": 2.6725
   },
   "results": {
     "single_short": {
       "name": "single_short",
       "status": "passed",
-      "elapsed_s": 17.48,
-      "peak_rss_mb": 2896.2,
+      "elapsed_s": 12.37,
+      "peak_rss_mb": 2895.6,
       "metrics": {
         "audio_seconds": 6.12,
         "chunks": 306,
-        "stream_wall_s": 16.52,
-        "wait_async_wall_s": 0.35,
-        "close_wall_s": 0.35,
-        "session_total_wall_s": 16.87,
-        "main_rtf": 2.6984,
-        "rtf_excluding_chunks_over_500ms": 0.6364,
+        "stream_wall_s": 11.67,
+        "wait_async_wall_s": 0.34,
+        "close_wall_s": 0.34,
+        "session_total_wall_s": 12.01,
+        "main_rtf": 1.9064,
+        "rtf_excluding_chunks_over_500ms": 0.5176,
         "chunk_compute_ms": {
-          "p50": 0.1,
-          "p95": 149.05,
-          "mean": 53.98,
-          "max": 7442.99
+          "p50": 0.07,
+          "p95": 108.93,
+          "mean": 38.13,
+          "max": 5139.12
         },
         "slowest_chunks": [
           {
             "index": 9,
             "start_s": 0.18,
             "end_s": 0.2,
-            "compute_ms": 7443.0,
+            "compute_ms": 5139.1,
             "event_types": []
           },
           {
             "index": 254,
             "start_s": 5.08,
             "end_s": 5.1,
-            "compute_ms": 3701.6,
+            "compute_ms": 2300.0,
             "event_types": [
               "turn.final"
             ]
@@ -152,21 +160,21 @@
             "index": 15,
             "start_s": 0.3,
             "end_s": 0.32,
-            "compute_ms": 1477.2,
+            "compute_ms": 1062.2,
             "event_types": []
           },
           {
             "index": 271,
             "start_s": 5.42,
             "end_s": 5.44,
-            "compute_ms": 352.4,
+            "compute_ms": 302.0,
             "event_types": []
           },
           {
             "index": 175,
             "start_s": 3.5,
             "end_s": 3.52,
-            "compute_ms": 346.8,
+            "compute_ms": 258.6,
             "event_types": []
           }
         ],
@@ -179,8 +187,8 @@
             "phase": "stream",
             "chunk_index": 19,
             "chunk_end_sample": 6400,
-            "call_ms": 7.84,
-            "wall_ms": 8929.74
+            "call_ms": 4.97,
+            "wall_ms": 6207.36
           },
           {
             "type": "turn.final",
@@ -204,22 +212,32 @@
             ],
             "revision": 1,
             "degraded": false,
-            "trigger_dialogue": false,
-            "floor_reason": "no_wake_word",
             "route_reason": "single_speaker",
             "segments": [
               {
                 "speaker_id": "spk1",
                 "text": "也不容易，也是呃五出六进，也经历了很多。",
                 "confidence": 0.765906810760498,
-                "source": "raw"
+                "source": "raw",
+                "segment_id": "utt_0001:spk1:raw",
+                "fallback": false,
+                "route_reason": "single_speaker",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [
+                  "speech"
+                ],
+                "start_sample": 0,
+                "end_sample": 72000
               }
             ],
+            "uncovered_speakers": [],
+            "missing_branches": [],
             "phase": "stream",
             "chunk_index": 254,
             "chunk_end_sample": 81600,
-            "call_ms": 3701.6,
-            "wall_ms": 15599.19
+            "call_ms": 2300.04,
+            "wall_ms": 10788.43
           }
         ],
         "pipeline_metrics": {
@@ -230,16 +248,53 @@
           "identities_resolved": 1,
           "identities_unknown": 0,
           "overlap_utterances": 0,
+          "raw_routes": 1,
           "tse_routes": 0,
           "tse_errors": 0,
-          "bss_deferred_jobs": 0,
-          "bss_revisions_emitted": 0,
+          "tse_targets_requested": 0,
+          "tse_targets_succeeded": 0,
+          "tse_target_failures": 0,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_residual_targets_subtracted": 0,
+          "tse_residual_cancel_skipped": 0,
+          "tse_quality_rejected": 0,
+          "residual_rms": 0.0,
+          "residual_energy_ratio": 0.0,
+          "residual_empty": 0,
+          "bss_jobs": 0,
+          "bss_input_is_residual": 0,
+          "bss_sources_returned": 0,
+          "bss_source_failures": 0,
+          "bss_skipped_residual_empty": 0,
+          "bss_duplicate_speakers": 0,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "bss_routes": 0,
+          "bss_dropped_jobs": 0,
           "bss_failed_jobs": 0,
+          "asr_requests": 1,
+          "asr_requests_tse": 0,
+          "asr_requests_bss": 0,
+          "asr_requests_raw": 1,
+          "asr_failures": 0,
+          "asr_empty_transcripts": 0,
+          "asr_timeouts": 0,
+          "overlap_branch_timeouts": 0,
+          "late_branch_results_dropped": 0,
+          "overlap_segments_emitted": 0,
+          "raw_fallbacks": 0,
+          "branch_dropped_jobs": 0,
+          "overlap_speakers_detected": 0,
+          "overlap_speakers_known": 0,
+          "overlap_speakers_covered": 0,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 0.0,
           "echo_suppressed_frames": 0,
           "barge_in_candidates": 0,
           "asr_errors": 0,
-          "process_seconds": 16.51421755900151,
-          "max_chunk_seconds": 7.442959105
+          "aec_errors": 0,
+          "process_seconds": 11.667446290004591,
+          "max_chunk_seconds": 5.139102381000157
         },
         "speech_segments": [
           {
@@ -254,8 +309,8 @@
           "true_speech_start_s": 0.0,
           "emitted_chunk_end_s": 0.4,
           "speech_started_audio_ms": 400.0,
-          "chunk_call_ms": 7.8,
-          "projected_e2e_ms": 407.8,
+          "chunk_call_ms": 5.0,
+          "projected_e2e_ms": 405.0,
           "tts_active": false
         },
         "turns": [
@@ -271,8 +326,8 @@
             "end_sample_s": 4.5,
             "emitted_chunk_end_s": 5.1,
             "endpoint_audio_latency_ms": 1384.8,
-            "finalize_call_ms": 3701.6,
-            "projected_e2e_ms": 5086.3,
+            "finalize_call_ms": 2300.0,
+            "projected_e2e_ms": 3684.8,
             "speaker_id": "spk1",
             "source": "raw",
             "route_reason": "single_speaker",
@@ -282,7 +337,19 @@
             "identity_confidence": 0.7659,
             "language": "zh",
             "text": "也不容易，也是呃五出六进，也经历了很多。",
-            "revision": 1
+            "revision": 1,
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "也不容易，也是呃五出六进，也经历了很多。",
+                "confidence": 0.7659,
+                "source": "raw",
+                "route_reason": "single_speaker",
+                "fallback": false
+              }
+            ],
+            "missing_branches": [],
+            "uncovered_speakers": []
           }
         ],
         "result": {
@@ -295,41 +362,41 @@
           "degraded": false
         }
       },
-      "summary": "单说话人短句：语音结束→turn.final 音频延迟 1385ms + 终结计算 3702ms = 预计端到端 5086ms，speaker=spk1，main_rtf=2.698"
+      "summary": "单说话人短句：语音结束→turn.final 音频延迟 1385ms + 终结计算 2300ms = 预计端到端 3685ms，speaker=spk1，main_rtf=1.906"
     },
     "multi_turn": {
       "name": "multi_turn",
       "status": "passed",
-      "elapsed_s": 24.38,
-      "peak_rss_mb": 2897.4,
+      "elapsed_s": 18.87,
+      "peak_rss_mb": 2970.5,
       "metrics": {
         "audio_seconds": 13.04,
         "chunks": 652,
-        "stream_wall_s": 23.25,
-        "wait_async_wall_s": 0.53,
-        "close_wall_s": 0.53,
-        "session_total_wall_s": 23.77,
-        "main_rtf": 1.7821,
-        "rtf_excluding_chunks_over_500ms": 0.8367,
+        "stream_wall_s": 17.93,
+        "wait_async_wall_s": 0.57,
+        "close_wall_s": 0.57,
+        "session_total_wall_s": 18.5,
+        "main_rtf": 1.3743,
+        "rtf_excluding_chunks_over_500ms": 0.7255,
         "chunk_compute_ms": {
-          "p50": 0.14,
-          "p95": 168.44,
-          "mean": 35.65,
-          "max": 7382.24
+          "p50": 0.07,
+          "p95": 143.29,
+          "mean": 27.49,
+          "max": 5205.14
         },
         "slowest_chunks": [
           {
             "index": 9,
             "start_s": 0.18,
             "end_s": 0.2,
-            "compute_ms": 7382.2,
+            "compute_ms": 5205.1,
             "event_types": []
           },
           {
             "index": 254,
             "start_s": 5.08,
             "end_s": 5.1,
-            "compute_ms": 3483.8,
+            "compute_ms": 2305.7,
             "event_types": [
               "turn.final"
             ]
@@ -338,24 +405,24 @@
             "index": 15,
             "start_s": 0.3,
             "end_s": 0.32,
-            "compute_ms": 1466.5,
-            "event_types": []
-          },
-          {
-            "index": 607,
-            "start_s": 12.14,
-            "end_s": 12.16,
-            "compute_ms": 496.2,
+            "compute_ms": 952.5,
             "event_types": []
           },
           {
             "index": 584,
             "start_s": 11.68,
             "end_s": 11.7,
-            "compute_ms": 477.0,
+            "compute_ms": 456.9,
             "event_types": [
               "turn.final"
             ]
+          },
+          {
+            "index": 607,
+            "start_s": 12.14,
+            "end_s": 12.16,
+            "compute_ms": 432.7,
+            "event_types": []
           }
         ],
         "events": [
@@ -367,8 +434,8 @@
             "phase": "stream",
             "chunk_index": 19,
             "chunk_end_sample": 6400,
-            "call_ms": 19.05,
-            "wall_ms": 8869.18
+            "call_ms": 5.02,
+            "wall_ms": 6163.74
           },
           {
             "type": "turn.final",
@@ -392,22 +459,32 @@
             ],
             "revision": 1,
             "degraded": false,
-            "trigger_dialogue": false,
-            "floor_reason": "no_wake_word",
             "route_reason": "single_speaker",
             "segments": [
               {
                 "speaker_id": "spk1",
                 "text": "也不容易，也是呃五出六进，也经历了很多。",
                 "confidence": 0.765906810760498,
-                "source": "raw"
+                "source": "raw",
+                "segment_id": "utt_0001:spk1:raw",
+                "fallback": false,
+                "route_reason": "single_speaker",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [
+                  "speech"
+                ],
+                "start_sample": 0,
+                "end_sample": 72000
               }
             ],
+            "uncovered_speakers": [],
+            "missing_branches": [],
             "phase": "stream",
             "chunk_index": 254,
             "chunk_end_sample": 81600,
-            "call_ms": 3483.84,
-            "wall_ms": 15310.78
+            "call_ms": 2305.68,
+            "wall_ms": 10924.72
           },
           {
             "type": "speech.started",
@@ -417,8 +494,8 @@
             "phase": "stream",
             "chunk_index": 299,
             "chunk_end_sample": 96000,
-            "call_ms": 6.47,
-            "wall_ms": 16381.61
+            "call_ms": 5.13,
+            "wall_ms": 11536.32
           },
           {
             "type": "turn.final",
@@ -442,22 +519,32 @@
             ],
             "revision": 1,
             "degraded": false,
-            "trigger_dialogue": false,
-            "floor_reason": "no_wake_word",
             "route_reason": "single_speaker",
             "segments": [
               {
                 "speaker_id": "spk1",
                 "text": "🎼充满了营养的一个一个大的作品，使得我们能够也跟着成长。",
                 "confidence": 0.765906810760498,
-                "source": "raw"
+                "source": "raw",
+                "segment_id": "utt_0002:spk1:raw",
+                "fallback": false,
+                "route_reason": "single_speaker",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [
+                  "bgm"
+                ],
+                "start_sample": 88000,
+                "end_sample": 177600
               }
             ],
+            "uncovered_speakers": [],
+            "missing_branches": [],
             "phase": "stream",
             "chunk_index": 584,
             "chunk_end_sample": 187200,
-            "call_ms": 477.04,
-            "wall_ms": 21992.9
+            "call_ms": 456.85,
+            "wall_ms": 16777.29
           }
         ],
         "pipeline_metrics": {
@@ -468,16 +555,53 @@
           "identities_resolved": 2,
           "identities_unknown": 0,
           "overlap_utterances": 0,
+          "raw_routes": 2,
           "tse_routes": 0,
           "tse_errors": 0,
-          "bss_deferred_jobs": 0,
-          "bss_revisions_emitted": 0,
+          "tse_targets_requested": 0,
+          "tse_targets_succeeded": 0,
+          "tse_target_failures": 0,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_residual_targets_subtracted": 0,
+          "tse_residual_cancel_skipped": 0,
+          "tse_quality_rejected": 0,
+          "residual_rms": 0.0,
+          "residual_energy_ratio": 0.0,
+          "residual_empty": 0,
+          "bss_jobs": 0,
+          "bss_input_is_residual": 0,
+          "bss_sources_returned": 0,
+          "bss_source_failures": 0,
+          "bss_skipped_residual_empty": 0,
+          "bss_duplicate_speakers": 0,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "bss_routes": 0,
+          "bss_dropped_jobs": 0,
           "bss_failed_jobs": 0,
+          "asr_requests": 2,
+          "asr_requests_tse": 0,
+          "asr_requests_bss": 0,
+          "asr_requests_raw": 2,
+          "asr_failures": 0,
+          "asr_empty_transcripts": 0,
+          "asr_timeouts": 0,
+          "overlap_branch_timeouts": 0,
+          "late_branch_results_dropped": 0,
+          "overlap_segments_emitted": 0,
+          "raw_fallbacks": 0,
+          "branch_dropped_jobs": 0,
+          "overlap_speakers_detected": 0,
+          "overlap_speakers_known": 0,
+          "overlap_speakers_covered": 0,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 0.0,
           "echo_suppressed_frames": 0,
           "barge_in_candidates": 0,
           "asr_errors": 0,
-          "process_seconds": 23.23817946200097,
-          "max_chunk_seconds": 7.382217006000019
+          "aec_errors": 0,
+          "process_seconds": 17.921007593019567,
+          "max_chunk_seconds": 5.205129238000154
         },
         "speech_segments": [
           {
@@ -502,8 +626,8 @@
             "end_sample_s": 4.5,
             "emitted_chunk_end_s": 5.1,
             "endpoint_audio_latency_ms": 1384.8,
-            "finalize_call_ms": 3483.8,
-            "projected_e2e_ms": 4868.6,
+            "finalize_call_ms": 2305.7,
+            "projected_e2e_ms": 3690.4,
             "speaker_id": "spk1",
             "source": "raw",
             "route_reason": "single_speaker",
@@ -513,7 +637,19 @@
             "identity_confidence": 0.7659,
             "language": "zh",
             "text": "也不容易，也是呃五出六进，也经历了很多。",
-            "revision": 1
+            "revision": 1,
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "也不容易，也是呃五出六进，也经历了很多。",
+                "confidence": 0.7659,
+                "source": "raw",
+                "route_reason": "single_speaker",
+                "fallback": false
+              }
+            ],
+            "missing_branches": [],
+            "uncovered_speakers": []
           },
           {
             "utterance_id": "utt_0002",
@@ -527,8 +663,8 @@
             "end_sample_s": 11.1,
             "emitted_chunk_end_s": 11.7,
             "endpoint_audio_latency_ms": 1078.1,
-            "finalize_call_ms": 477.0,
-            "projected_e2e_ms": 1555.1,
+            "finalize_call_ms": 456.9,
+            "projected_e2e_ms": 1534.9,
             "speaker_id": "spk1",
             "source": "raw",
             "route_reason": "single_speaker",
@@ -538,7 +674,19 @@
             "identity_confidence": 0.7659,
             "language": "zh",
             "text": "🎼充满了营养的一个一个大的作品，使得我们能够也跟着成长。",
-            "revision": 1
+            "revision": 1,
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "🎼充满了营养的一个一个大的作品，使得我们能够也跟着成长。",
+                "confidence": 0.7659,
+                "source": "raw",
+                "route_reason": "single_speaker",
+                "fallback": false
+              }
+            ],
+            "missing_branches": [],
+            "uncovered_speakers": []
           }
         ],
         "results": [
@@ -556,66 +704,62 @@
           }
         ]
       },
-      "summary": "同一说话人两轮对话：共 2 个 turn.final；第二轮语音结束→turn.final 音频延迟 1078ms + 终结计算 477ms = 预计端到端 1555ms，main_rtf=1.782"
+      "summary": "同一说话人两轮对话：共 2 个 turn.final；第二轮语音结束→turn.final 音频延迟 1078ms + 终结计算 457ms = 预计端到端 1535ms，main_rtf=1.374"
     },
     "overlap_enrolled_tse": {
       "name": "overlap_enrolled_tse",
       "status": "passed",
-      "elapsed_s": 44.31,
-      "peak_rss_mb": 3503.6,
+      "elapsed_s": 159.8,
+      "peak_rss_mb": 4510.2,
       "metrics": {
         "audio_seconds": 17.24,
         "chunks": 862,
-        "stream_wall_s": 43.04,
-        "wait_async_wall_s": 0.63,
-        "close_wall_s": 0.63,
-        "session_total_wall_s": 43.67,
-        "main_rtf": 2.4957,
-        "rtf_excluding_chunks_over_500ms": 0.7325,
+        "stream_wall_s": 46.08,
+        "wait_async_wall_s": 113.36,
+        "close_wall_s": 0.56,
+        "session_total_wall_s": 159.44,
+        "main_rtf": 2.6725,
+        "rtf_excluding_chunks_over_500ms": 0.3803,
         "chunk_compute_ms": {
-          "p50": 0.14,
-          "p95": 177.95,
-          "mean": 49.92,
-          "max": 12471.55
+          "p50": 0.1,
+          "p95": 131.18,
+          "mean": 53.46,
+          "max": 6310.35
         },
         "slowest_chunks": [
           {
-            "index": 384,
-            "start_s": 7.68,
-            "end_s": 7.7,
-            "compute_ms": 12471.5,
-            "event_types": [
-              "turn.final"
-            ]
+            "index": 399,
+            "start_s": 7.98,
+            "end_s": 8.0,
+            "compute_ms": 6310.3,
+            "event_types": []
           },
           {
             "index": 9,
             "start_s": 0.18,
             "end_s": 0.2,
-            "compute_ms": 7432.2,
+            "compute_ms": 4675.8,
             "event_types": []
           },
           {
-            "index": 814,
-            "start_s": 16.28,
-            "end_s": 16.3,
-            "compute_ms": 5631.7,
-            "event_types": [
-              "turn.final"
-            ]
+            "index": 847,
+            "start_s": 16.94,
+            "end_s": 16.96,
+            "compute_ms": 2056.9,
+            "event_types": []
           },
           {
-            "index": 15,
-            "start_s": 0.3,
-            "end_s": 0.32,
-            "compute_ms": 1491.3,
+            "index": 751,
+            "start_s": 15.02,
+            "end_s": 15.04,
+            "compute_ms": 1996.6,
             "event_types": []
           },
           {
             "index": 559,
             "start_s": 11.18,
             "end_s": 11.2,
-            "compute_ms": 612.4,
+            "compute_ms": 1867.8,
             "event_types": []
           }
         ],
@@ -628,8 +772,19 @@
             "phase": "stream",
             "chunk_index": 19,
             "chunk_end_sample": 6400,
-            "call_ms": 7.99,
-            "wall_ms": 8932.9
+            "call_ms": 4.97,
+            "wall_ms": 5634.21
+          },
+          {
+            "type": "speech.started",
+            "utt_id": "utt_0002",
+            "start_sample": 136000,
+            "tts_active": false,
+            "phase": "stream",
+            "chunk_index": 449,
+            "chunk_end_sample": 144000,
+            "call_ms": 7.94,
+            "wall_ms": 17879.26
           },
           {
             "type": "turn.final",
@@ -640,8 +795,8 @@
             "speech_end_sample": 112000,
             "speaker_id": "spk1",
             "overlap": true,
-            "source": "tse",
-            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养。这个大的作品。",
+            "source": "mixed",
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养这个大的作品。",
             "identity_confidence": 0.765906810760498,
             "speaker_slot": 0,
             "track_id": "track_1",
@@ -653,33 +808,48 @@
             ],
             "revision": 1,
             "degraded": false,
-            "trigger_dialogue": false,
-            "floor_reason": "no_wake_word",
-            "route_reason": "overlap_tse_registry",
+            "route_reason": "overlap_tse_residual_bss",
             "segments": [
               {
                 "speaker_id": "spk1",
-                "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养。这个大的作品。",
+                "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养这个大的作品。",
                 "confidence": 0.765906810760498,
-                "source": "tse"
+                "source": "tse",
+                "segment_id": "utt_0001:spk1:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [
+                  "bgm"
+                ],
+                "start_sample": 0,
+                "end_sample": 113600
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "嗯其实我觉得人是一个多重。",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_2:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [
+                  "speech"
+                ],
+                "start_sample": 0,
+                "end_sample": 113600
               }
             ],
-            "phase": "stream",
-            "chunk_index": 384,
-            "chunk_end_sample": 123200,
-            "call_ms": 12471.55,
-            "wall_ms": 26942.05
-          },
-          {
-            "type": "speech.started",
-            "utt_id": "utt_0002",
-            "start_sample": 136000,
-            "tts_active": false,
-            "phase": "stream",
-            "chunk_index": 449,
-            "chunk_end_sample": 144000,
-            "call_ms": 8.01,
-            "wall_ms": 27951.98
+            "uncovered_speakers": [],
+            "missing_branches": [],
+            "phase": "wait_async",
+            "chunk_index": null,
+            "chunk_end_sample": 275840,
+            "call_ms": 112799.98,
+            "wall_ms": 158882.71
           },
           {
             "type": "turn.final",
@@ -690,8 +860,8 @@
             "speech_end_sample": 249600,
             "speaker_id": "spk1",
             "overlap": true,
-            "source": "tse",
-            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养和一个大的作品。",
+            "source": "mixed",
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养一个大的作品。",
             "identity_confidence": 0.7494198679924011,
             "speaker_slot": 0,
             "track_id": "track_1",
@@ -703,22 +873,48 @@
             ],
             "revision": 1,
             "degraded": false,
-            "trigger_dialogue": false,
-            "floor_reason": "no_wake_word",
-            "route_reason": "overlap_tse_registry",
+            "route_reason": "overlap_tse_residual_bss",
             "segments": [
               {
                 "speaker_id": "spk1",
-                "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养和一个大的作品。",
+                "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养一个大的作品。",
                 "confidence": 0.7494198679924011,
-                "source": "tse"
+                "source": "tse",
+                "segment_id": "utt_0002:spk1:tse",
+                "fallback": false,
+                "route_reason": "overlap_tse_registry",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [
+                  "bgm"
+                ],
+                "start_sample": 136000,
+                "end_sample": 251200
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "嗯其实我觉得人是一个多。",
+                "confidence": 0.0,
+                "source": "bss",
+                "segment_id": "utt_0002:unknown_bss_2:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [
+                  "speech"
+                ],
+                "start_sample": 136000,
+                "end_sample": 251200
               }
             ],
-            "phase": "stream",
-            "chunk_index": 814,
-            "chunk_end_sample": 260800,
-            "call_ms": 5631.67,
-            "wall_ms": 41791.12
+            "uncovered_speakers": [],
+            "missing_branches": [],
+            "phase": "wait_async",
+            "chunk_index": null,
+            "chunk_end_sample": 275840,
+            "call_ms": 112799.98,
+            "wall_ms": 158882.71
           }
         ],
         "pipeline_metrics": {
@@ -727,18 +923,55 @@
           "utterances_discarded": 0,
           "voiceprint_evidences": 12,
           "identities_resolved": 2,
-          "identities_unknown": 0,
+          "identities_unknown": 2,
           "overlap_utterances": 2,
+          "raw_routes": 0,
           "tse_routes": 2,
           "tse_errors": 0,
-          "bss_deferred_jobs": 0,
-          "bss_revisions_emitted": 0,
+          "tse_targets_requested": 2,
+          "tse_targets_succeeded": 2,
+          "tse_target_failures": 0,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_residual_targets_subtracted": 2,
+          "tse_residual_cancel_skipped": 0,
+          "tse_quality_rejected": 0,
+          "residual_rms": 0.12712988114357787,
+          "residual_energy_ratio": 1.072849818767085,
+          "residual_empty": 0,
+          "bss_jobs": 2,
+          "bss_input_is_residual": 2,
+          "bss_sources_returned": 4,
+          "bss_source_failures": 0,
+          "bss_skipped_residual_empty": 0,
+          "bss_duplicate_speakers": 0,
+          "bss_known_leakage": 2,
+          "bss_recovered_known": 0,
+          "bss_routes": 2,
+          "bss_dropped_jobs": 0,
           "bss_failed_jobs": 0,
+          "asr_requests": 6,
+          "asr_requests_tse": 2,
+          "asr_requests_bss": 4,
+          "asr_requests_raw": 0,
+          "asr_failures": 0,
+          "asr_empty_transcripts": 0,
+          "asr_timeouts": 0,
+          "overlap_branch_timeouts": 0,
+          "late_branch_results_dropped": 0,
+          "overlap_segments_emitted": 4,
+          "raw_fallbacks": 0,
+          "branch_dropped_jobs": 0,
+          "overlap_speakers_detected": 4,
+          "overlap_speakers_known": 2,
+          "overlap_speakers_covered": 4,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 1.0,
           "echo_suppressed_frames": 0,
           "barge_in_candidates": 0,
           "asr_errors": 0,
-          "process_seconds": 43.0263947880012,
-          "max_chunk_seconds": 12.471533837999914
+          "aec_errors": 0,
+          "process_seconds": 46.07395371898656,
+          "max_chunk_seconds": 6.310333561999869
         },
         "speech_segments": [
           {
@@ -754,134 +987,202 @@
         "turns": [
           {
             "utterance_id": "utt_0001",
-            "phase": "stream",
-            "emitted_during_stream": true,
+            "phase": "wait_async",
+            "emitted_during_stream": false,
             "true_speech_start_s": 0.0,
             "true_speech_end_s": 6.215,
             "vad_speech_start_s": 0.2,
             "vad_speech_end_s": 7.0,
             "vad_end_error_ms": 784.8,
             "end_sample_s": 7.1,
-            "emitted_chunk_end_s": 7.7,
-            "endpoint_audio_latency_ms": 1484.8,
-            "finalize_call_ms": 12471.5,
-            "projected_e2e_ms": 13956.3,
+            "emitted_chunk_end_s": 17.24,
+            "endpoint_audio_latency_ms": 11024.8,
+            "finalize_call_ms": 112800.0,
+            "projected_e2e_ms": 123824.7,
             "speaker_id": "spk1",
-            "source": "tse",
-            "route_reason": "overlap_tse_registry",
+            "source": "mixed",
+            "route_reason": "overlap_tse_residual_bss",
             "degraded": false,
             "overlap": true,
             "overlap_ratio": 0.2206,
             "identity_confidence": 0.7659,
             "language": "zh",
-            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养。这个大的作品。",
-            "revision": 1
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养这个大的作品。",
+            "revision": 1,
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养这个大的作品。",
+                "confidence": 0.7659,
+                "source": "tse",
+                "route_reason": "overlap_tse_registry",
+                "fallback": false
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "嗯其实我觉得人是一个多重。",
+                "confidence": 0.0,
+                "source": "bss",
+                "route_reason": "bss_residual_unknown",
+                "fallback": false
+              }
+            ],
+            "missing_branches": [],
+            "uncovered_speakers": []
           },
           {
             "utterance_id": "utt_0002",
-            "phase": "stream",
-            "emitted_during_stream": true,
+            "phase": "wait_async",
+            "emitted_during_stream": false,
             "true_speech_start_s": 8.615,
             "true_speech_end_s": 14.831,
             "vad_speech_start_s": 8.8,
             "vad_speech_end_s": 15.6,
             "vad_end_error_ms": 769.5,
             "end_sample_s": 15.7,
-            "emitted_chunk_end_s": 16.3,
-            "endpoint_audio_latency_ms": 1469.5,
-            "finalize_call_ms": 5631.7,
-            "projected_e2e_ms": 7101.2,
+            "emitted_chunk_end_s": 17.24,
+            "endpoint_audio_latency_ms": 2409.5,
+            "finalize_call_ms": 112800.0,
+            "projected_e2e_ms": 115209.5,
             "speaker_id": "spk1",
-            "source": "tse",
-            "route_reason": "overlap_tse_registry",
+            "source": "mixed",
+            "route_reason": "overlap_tse_residual_bss",
             "degraded": false,
             "overlap": true,
             "overlap_ratio": 0.2441,
             "identity_confidence": 0.7494,
             "language": "zh",
-            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养和一个大的作品。",
-            "revision": 1
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养一个大的作品。",
+            "revision": 1,
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养一个大的作品。",
+                "confidence": 0.7494,
+                "source": "tse",
+                "route_reason": "overlap_tse_registry",
+                "fallback": false
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "嗯其实我觉得人是一个多。",
+                "confidence": 0.0,
+                "source": "bss",
+                "route_reason": "bss_residual_unknown",
+                "fallback": false
+              }
+            ],
+            "missing_branches": [],
+            "uncovered_speakers": []
           }
         ],
         "results": [
           {
-            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养。这个大的作品。",
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养这个大的作品。",
             "speaker_id": "spk1",
-            "source": "tse",
-            "route_reason": "overlap_tse_registry",
+            "source": "mixed",
+            "route_reason": "overlap_tse_residual_bss",
             "overlap_ratio": 0.2206,
             "identity_confidence": 0.7659,
-            "degraded": false
+            "degraded": false,
+            "phase": "wait_async",
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养这个大的作品。",
+                "source": "tse",
+                "route_reason": "overlap_tse_registry"
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "嗯其实我觉得人是一个多重。",
+                "source": "bss",
+                "route_reason": "bss_residual_unknown"
+              }
+            ]
           },
           {
-            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养和一个大的作品。",
+            "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养一个大的作品。",
             "speaker_id": "spk1",
-            "source": "tse",
-            "route_reason": "overlap_tse_registry",
+            "source": "mixed",
+            "route_reason": "overlap_tse_residual_bss",
             "overlap_ratio": 0.2441,
             "identity_confidence": 0.7494,
-            "degraded": false
+            "degraded": false,
+            "phase": "wait_async",
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "🎼也不容易，也是呃五出六进，也经历了很多，充满了营养一个大的作品。",
+                "source": "tse",
+                "route_reason": "overlap_tse_registry"
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "嗯其实我觉得人是一个多。",
+                "source": "bss",
+                "route_reason": "bss_residual_unknown"
+              }
+            ]
           }
         ]
       },
-      "summary": "已注册目标重叠（TSE）两轮：第二轮（热）结束→turn.final 音频延迟 1470ms + 终结计算（TSE+ASR）5632ms = 预计端到端 7101ms，route=overlap_tse_registry，overlap_ratio=0.24"
+      "summary": "已注册目标重叠（TSE→残差 BSS）两轮：第二轮（热）结束→turn.final 音频延迟 2410ms + 收敛等待/计算112800ms = 预计端到端 115210ms，route=overlap_tse_residual_bss，segments=2，phase=wait_async，overlap_ratio=0.24"
     },
     "overlap_unknown_bss_async": {
       "name": "overlap_unknown_bss_async",
       "status": "passed",
-      "elapsed_s": 59.47,
-      "peak_rss_mb": 3733.0,
+      "elapsed_s": 42.85,
+      "peak_rss_mb": 3791.6,
       "metrics": {
         "audio_seconds": 5.6,
         "chunks": 280,
-        "stream_wall_s": 19.91,
-        "wait_async_wall_s": 39.4,
+        "stream_wall_s": 8.41,
+        "wait_async_wall_s": 34.33,
         "close_wall_s": 0.17,
-        "session_total_wall_s": 59.3,
-        "main_rtf": 3.5543,
-        "rtf_excluding_chunks_over_500ms": 0.4448,
+        "session_total_wall_s": 42.74,
+        "main_rtf": 1.5005,
+        "rtf_excluding_chunks_over_500ms": 0.4007,
         "chunk_compute_ms": {
-          "p50": 0.1,
-          "p95": 139.04,
-          "mean": 71.09,
-          "max": 7458.91
+          "p50": 0.07,
+          "p95": 91.89,
+          "mean": 30.02,
+          "max": 4702.92
         },
         "slowest_chunks": [
           {
             "index": 9,
             "start_s": 0.18,
             "end_s": 0.2,
-            "compute_ms": 7458.9,
+            "compute_ms": 4702.9,
             "event_types": []
-          },
-          {
-            "index": 224,
-            "start_s": 4.48,
-            "end_s": 4.5,
-            "compute_ms": 6064.5,
-            "event_types": [
-              "turn.final"
-            ]
           },
           {
             "index": 15,
             "start_s": 0.3,
             "end_s": 0.32,
-            "compute_ms": 1461.3,
+            "compute_ms": 942.1,
             "event_types": []
           },
           {
             "index": 271,
             "start_s": 5.42,
             "end_s": 5.44,
-            "compute_ms": 1205.3,
+            "compute_ms": 515.5,
+            "event_types": []
+          },
+          {
+            "index": 223,
+            "start_s": 4.46,
+            "end_s": 4.48,
+            "compute_ms": 233.7,
             "event_types": []
           },
           {
             "index": 255,
             "start_s": 5.1,
             "end_s": 5.12,
-            "compute_ms": 662.2,
+            "compute_ms": 232.3,
             "event_types": []
           }
         ],
@@ -894,8 +1195,8 @@
             "phase": "stream",
             "chunk_index": 19,
             "chunk_end_sample": 6400,
-            "call_ms": 10.18,
-            "wall_ms": 8931.86
+            "call_ms": 5.09,
+            "wall_ms": 5651.14
           },
           {
             "type": "turn.final",
@@ -904,10 +1205,10 @@
             "end_sample": 62400,
             "speech_start_sample": 3200,
             "speech_end_sample": 60800,
-            "speaker_id": "unknown_1",
+            "speaker_id": "unknown_bss_1",
             "overlap": true,
-            "source": "raw_degraded",
-            "text": "其实我觉得人是一个多重的。",
+            "source": "mixed",
+            "text": "也不容易，也是呃五出六进已经。",
             "identity_confidence": 0.0,
             "speaker_slot": 0,
             "track_id": "track_1",
@@ -918,55 +1219,49 @@
               "speech"
             ],
             "revision": 1,
-            "degraded": true,
-            "trigger_dialogue": false,
-            "floor_reason": "no_wake_word",
-            "route_reason": "no_cue",
-            "segments": [
-              {
-                "speaker_id": "unknown_1",
-                "text": "其实我觉得人是一个多重的。",
-                "confidence": 0.0,
-                "source": "raw_degraded"
-              }
-            ],
-            "phase": "stream",
-            "chunk_index": 224,
-            "chunk_end_sample": 72000,
-            "call_ms": 6064.46,
-            "wall_ms": 17399.5
-          },
-          {
-            "type": "turn.revision",
-            "utt_id": "utt_0001",
-            "revision": 2,
-            "revision_of": "utt_0001",
-            "start_sample": 0,
-            "end_sample": 62400,
-            "text": "也不容易，也是呃五出六进已经。 其实我觉得人是一个多重的。",
+            "degraded": false,
+            "route_reason": "overlap_residual_bss",
             "segments": [
               {
                 "speaker_id": "unknown_bss_1",
                 "text": "也不容易，也是呃五出六进已经。",
                 "confidence": 0.0,
-                "source": "bss"
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_1:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [
+                  "speech"
+                ],
+                "start_sample": 0,
+                "end_sample": 62400
               },
               {
                 "speaker_id": "unknown_bss_2",
                 "text": "其实我觉得人是一个多重的。",
                 "confidence": 0.0,
-                "source": "bss"
+                "source": "bss",
+                "segment_id": "utt_0001:unknown_bss_2:bss",
+                "fallback": false,
+                "route_reason": "bss_residual_unknown",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [
+                  "speech"
+                ],
+                "start_sample": 0,
+                "end_sample": 62400
               }
             ],
-            "source": "bss",
-            "overlap": true,
-            "trigger_dialogue": false,
-            "floor_reason": "revision_only",
+            "uncovered_speakers": [],
+            "missing_branches": [],
             "phase": "wait_async",
             "chunk_index": null,
             "chunk_end_sample": 89600,
-            "call_ms": 39228.49,
-            "wall_ms": 59136.73
+            "call_ms": 34164.22,
+            "wall_ms": 42569.81
           }
         ],
         "pipeline_metrics": {
@@ -975,18 +1270,55 @@
           "utterances_discarded": 0,
           "voiceprint_evidences": 0,
           "identities_resolved": 0,
-          "identities_unknown": 1,
+          "identities_unknown": 2,
           "overlap_utterances": 1,
+          "raw_routes": 0,
           "tse_routes": 0,
           "tse_errors": 0,
-          "bss_deferred_jobs": 1,
-          "bss_revisions_emitted": 1,
+          "tse_targets_requested": 0,
+          "tse_targets_succeeded": 0,
+          "tse_target_failures": 0,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_residual_targets_subtracted": 0,
+          "tse_residual_cancel_skipped": 0,
+          "tse_quality_rejected": 0,
+          "residual_rms": 0.1573286439926305,
+          "residual_energy_ratio": 1.0,
+          "residual_empty": 0,
+          "bss_jobs": 1,
+          "bss_input_is_residual": 1,
+          "bss_sources_returned": 2,
+          "bss_source_failures": 0,
+          "bss_skipped_residual_empty": 0,
+          "bss_duplicate_speakers": 0,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "bss_routes": 2,
+          "bss_dropped_jobs": 0,
           "bss_failed_jobs": 0,
+          "asr_requests": 2,
+          "asr_requests_tse": 0,
+          "asr_requests_bss": 2,
+          "asr_requests_raw": 0,
+          "asr_failures": 0,
+          "asr_empty_transcripts": 0,
+          "asr_timeouts": 0,
+          "overlap_branch_timeouts": 0,
+          "late_branch_results_dropped": 0,
+          "overlap_segments_emitted": 2,
+          "raw_fallbacks": 0,
+          "branch_dropped_jobs": 0,
+          "overlap_speakers_detected": 2,
+          "overlap_speakers_known": 0,
+          "overlap_speakers_covered": 2,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 1.0,
           "echo_suppressed_frames": 0,
           "barge_in_candidates": 0,
           "asr_errors": 0,
-          "process_seconds": 19.903914996998992,
-          "max_chunk_seconds": 7.458886626999856
+          "aec_errors": 0,
+          "process_seconds": 8.402872477997334,
+          "max_chunk_seconds": 4.702906866999911
         },
         "speech_segments": [
           {
@@ -997,95 +1329,115 @@
         "turns": [
           {
             "utterance_id": "utt_0001",
-            "phase": "stream",
-            "emitted_during_stream": true,
+            "phase": "wait_async",
+            "emitted_during_stream": false,
             "true_speech_start_s": 0.0,
             "true_speech_end_s": 3.2,
             "vad_speech_start_s": 0.2,
             "vad_speech_end_s": 3.8,
             "vad_end_error_ms": 600.0,
             "end_sample_s": 3.9,
-            "emitted_chunk_end_s": 4.5,
-            "endpoint_audio_latency_ms": 1300.0,
-            "finalize_call_ms": 6064.5,
-            "projected_e2e_ms": 7364.5,
-            "speaker_id": "unknown_1",
-            "source": "raw_degraded",
-            "route_reason": "no_cue",
-            "degraded": true,
+            "emitted_chunk_end_s": 5.6,
+            "endpoint_audio_latency_ms": 2400.0,
+            "finalize_call_ms": 34164.2,
+            "projected_e2e_ms": 36564.2,
+            "speaker_id": "unknown_bss_1",
+            "source": "mixed",
+            "route_reason": "overlap_residual_bss",
+            "degraded": false,
             "overlap": true,
             "overlap_ratio": 0.7444,
             "identity_confidence": 0.0,
             "language": "zh",
-            "text": "其实我觉得人是一个多重的。",
-            "revision": 1
+            "text": "也不容易，也是呃五出六进已经。",
+            "revision": 1,
+            "segments": [
+              {
+                "speaker_id": "unknown_bss_1",
+                "text": "也不容易，也是呃五出六进已经。",
+                "confidence": 0.0,
+                "source": "bss",
+                "route_reason": "bss_residual_unknown",
+                "fallback": false
+              },
+              {
+                "speaker_id": "unknown_bss_2",
+                "text": "其实我觉得人是一个多重的。",
+                "confidence": 0.0,
+                "source": "bss",
+                "route_reason": "bss_residual_unknown",
+                "fallback": false
+              }
+            ],
+            "missing_branches": [],
+            "uncovered_speakers": []
           }
         ],
         "result": {
-          "text": "其实我觉得人是一个多重的。",
-          "speaker_id": "unknown_1",
-          "source": "raw_degraded",
-          "route_reason": "no_cue",
+          "text": "也不容易，也是呃五出六进已经。",
+          "speaker_id": "unknown_bss_1",
+          "source": "mixed",
+          "route_reason": "overlap_residual_bss",
           "overlap_ratio": 0.7444,
-          "degraded": true
+          "degraded": false,
+          "phase": "wait_async"
         },
-        "bss_revision": {
+        "overlap_convergence": {
           "phase": "wait_async",
-          "revision": 2,
-          "source": "bss",
           "segments": [
             {
               "speaker_id": "unknown_bss_1",
               "text": "也不容易，也是呃五出六进已经。",
               "confidence": 0.0,
-              "source": "bss"
+              "source": "bss",
+              "route_reason": "bss_residual_unknown"
             },
             {
               "speaker_id": "unknown_bss_2",
               "text": "其实我觉得人是一个多重的。",
               "confidence": 0.0,
-              "source": "bss"
+              "source": "bss",
+              "route_reason": "bss_residual_unknown"
             }
           ],
-          "bss_revision_wait_after_final_ms": 41737.2,
-          "projected_bss_revision_ms": 49101.7
+          "overlap_async_wait_s": 34.495
         }
       },
-      "summary": "未知说话人重叠（异步 BSS）：turn.final 音频延迟 1300ms + 终结算力 6064ms；turn.final 后等待 BSS 修正 41.7s，预计 BSS 修正总延时 49.1s，分源 2 段"
+      "summary": "未知说话人重叠（残差 BSS 异步收敛）：turn.final 于 wait_async 阶段发出，音频延迟 2400ms + 收敛等待/计算 34164ms；流式结束后异步等待 34.5s，route=overlap_residual_bss，最终单事件输出 2 段 segments"
     },
     "tts_echo_barge_in": {
       "name": "tts_echo_barge_in",
       "status": "passed",
-      "elapsed_s": 19.37,
-      "peak_rss_mb": 2901.7,
+      "elapsed_s": 13.14,
+      "peak_rss_mb": 2914.5,
       "metrics": {
         "audio_seconds": 8.62,
         "chunks": 431,
-        "stream_wall_s": 18.4,
-        "wait_async_wall_s": 0.41,
-        "close_wall_s": 0.41,
-        "session_total_wall_s": 18.81,
-        "main_rtf": 2.134,
-        "rtf_excluding_chunks_over_500ms": 0.6387,
+        "stream_wall_s": 12.39,
+        "wait_async_wall_s": 0.39,
+        "close_wall_s": 0.39,
+        "session_total_wall_s": 12.78,
+        "main_rtf": 1.4371,
+        "rtf_excluding_chunks_over_500ms": 0.5124,
         "chunk_compute_ms": {
-          "p50": 0.17,
-          "p95": 163.57,
-          "mean": 42.69,
-          "max": 7373.21
+          "p50": 0.11,
+          "p95": 104.72,
+          "mean": 28.75,
+          "max": 4718.31
         },
         "slowest_chunks": [
           {
             "index": 9,
             "start_s": 0.18,
             "end_s": 0.2,
-            "compute_ms": 7373.2,
+            "compute_ms": 4718.3,
             "event_types": []
           },
           {
             "index": 384,
             "start_s": 7.68,
             "end_s": 7.7,
-            "compute_ms": 3500.2,
+            "compute_ms": 2305.7,
             "event_types": [
               "turn.final"
             ]
@@ -1094,21 +1446,21 @@
             "index": 15,
             "start_s": 0.3,
             "end_s": 0.32,
-            "compute_ms": 1466.0,
-            "event_types": []
-          },
-          {
-            "index": 319,
-            "start_s": 6.38,
-            "end_s": 6.4,
-            "compute_ms": 554.0,
+            "compute_ms": 949.5,
             "event_types": []
           },
           {
             "index": 415,
             "start_s": 8.3,
             "end_s": 8.32,
-            "compute_ms": 377.3,
+            "compute_ms": 370.9,
+            "event_types": []
+          },
+          {
+            "index": 367,
+            "start_s": 7.34,
+            "end_s": 7.36,
+            "compute_ms": 301.1,
             "event_types": []
           }
         ],
@@ -1121,8 +1473,8 @@
             "phase": "stream",
             "chunk_index": 149,
             "chunk_end_sample": 48000,
-            "call_ms": 7.42,
-            "wall_ms": 10180.85
+            "call_ms": 4.76,
+            "wall_ms": 6612.13
           },
           {
             "type": "barge_in.candidate",
@@ -1132,8 +1484,8 @@
             "phase": "stream",
             "chunk_index": 149,
             "chunk_end_sample": 48000,
-            "call_ms": 7.42,
-            "wall_ms": 10180.85
+            "call_ms": 4.76,
+            "wall_ms": 6612.13
           },
           {
             "type": "turn.final",
@@ -1157,22 +1509,32 @@
             ],
             "revision": 1,
             "degraded": false,
-            "trigger_dialogue": false,
-            "floor_reason": "no_wake_word",
             "route_reason": "single_speaker",
             "segments": [
               {
                 "speaker_id": "spk1",
                 "text": "也不容易，也是呃五出六进，也经历了很多。",
                 "confidence": 0.7341971397399902,
-                "source": "raw"
+                "source": "raw",
+                "segment_id": "utt_0001:spk1:raw",
+                "fallback": false,
+                "route_reason": "single_speaker",
+                "language": "zh",
+                "emotion": "neutral",
+                "events": [
+                  "speech"
+                ],
+                "start_sample": 40000,
+                "end_sample": 113600
               }
             ],
+            "uncovered_speakers": [],
+            "missing_branches": [],
             "phase": "stream",
             "chunk_index": 384,
             "chunk_end_sample": 123200,
-            "call_ms": 3500.18,
-            "wall_ms": 17800.79
+            "call_ms": 2305.73,
+            "wall_ms": 11810.3
           }
         ],
         "pipeline_metrics": {
@@ -1183,16 +1545,53 @@
           "identities_resolved": 1,
           "identities_unknown": 0,
           "overlap_utterances": 0,
+          "raw_routes": 1,
           "tse_routes": 0,
           "tse_errors": 0,
-          "bss_deferred_jobs": 0,
-          "bss_revisions_emitted": 0,
+          "tse_targets_requested": 0,
+          "tse_targets_succeeded": 0,
+          "tse_target_failures": 0,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_residual_targets_subtracted": 0,
+          "tse_residual_cancel_skipped": 0,
+          "tse_quality_rejected": 0,
+          "residual_rms": 0.0,
+          "residual_energy_ratio": 0.0,
+          "residual_empty": 0,
+          "bss_jobs": 0,
+          "bss_input_is_residual": 0,
+          "bss_sources_returned": 0,
+          "bss_source_failures": 0,
+          "bss_skipped_residual_empty": 0,
+          "bss_duplicate_speakers": 0,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "bss_routes": 0,
+          "bss_dropped_jobs": 0,
           "bss_failed_jobs": 0,
+          "asr_requests": 1,
+          "asr_requests_tse": 0,
+          "asr_requests_bss": 0,
+          "asr_requests_raw": 1,
+          "asr_failures": 0,
+          "asr_empty_transcripts": 0,
+          "asr_timeouts": 0,
+          "overlap_branch_timeouts": 0,
+          "late_branch_results_dropped": 0,
+          "overlap_segments_emitted": 0,
+          "raw_fallbacks": 0,
+          "branch_dropped_jobs": 0,
+          "overlap_speakers_detected": 0,
+          "overlap_speakers_known": 0,
+          "overlap_speakers_covered": 0,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 0.0,
           "echo_suppressed_frames": 22,
           "barge_in_candidates": 1,
           "asr_errors": 0,
-          "process_seconds": 18.395094451999285,
-          "max_chunk_seconds": 7.373186766000117
+          "aec_errors": 0,
+          "process_seconds": 12.387641558003452,
+          "max_chunk_seconds": 4.718292092000411
         },
         "speech_segments": [
           {
@@ -1212,8 +1611,8 @@
           "detected_at_offset_ms": 300.0,
           "emitted_chunk_end_s": 3.0,
           "barge_in_audio_ms": 500.0,
-          "chunk_call_ms": 7.4,
-          "projected_e2e_ms": 507.4,
+          "chunk_call_ms": 4.8,
+          "projected_e2e_ms": 504.8,
           "tts_active": true
         },
         "barge_in_count": 1,
@@ -1224,8 +1623,8 @@
           "true_speech_start_s": 2.5,
           "emitted_chunk_end_s": 3.0,
           "speech_started_audio_ms": 500.0,
-          "chunk_call_ms": 7.4,
-          "projected_e2e_ms": 507.4,
+          "chunk_call_ms": 4.8,
+          "projected_e2e_ms": 504.8,
           "tts_active": true
         },
         "turns": [
@@ -1241,8 +1640,8 @@
             "end_sample_s": 7.1,
             "emitted_chunk_end_s": 7.7,
             "endpoint_audio_latency_ms": 1484.8,
-            "finalize_call_ms": 3500.2,
-            "projected_e2e_ms": 4984.9,
+            "finalize_call_ms": 2305.7,
+            "projected_e2e_ms": 3790.5,
             "speaker_id": "spk1",
             "source": "raw",
             "route_reason": "single_speaker",
@@ -1252,7 +1651,19 @@
             "identity_confidence": 0.7342,
             "language": "zh",
             "text": "也不容易，也是呃五出六进，也经历了很多。",
-            "revision": 1
+            "revision": 1,
+            "segments": [
+              {
+                "speaker_id": "spk1",
+                "text": "也不容易，也是呃五出六进，也经历了很多。",
+                "confidence": 0.7342,
+                "source": "raw",
+                "route_reason": "single_speaker",
+                "fallback": false
+              }
+            ],
+            "missing_branches": [],
+            "uncovered_speakers": []
           }
         ],
         "result": {
@@ -1264,62 +1675,62 @@
           "degraded": false
         }
       },
-      "summary": "TTS 回声下近端打断：barge_in.candidate 音频延迟 500ms（投影 507ms）；turn.final 音频延迟 1485ms + 终结计算 3500ms = 预计端到端 4985ms"
+      "summary": "TTS 回声下近端打断：barge_in.candidate 音频延迟 500ms（投影 505ms）；turn.final 音频延迟 1485ms + 终结计算 2306ms = 预计端到端 3790ms"
     },
     "silence_short_noise": {
       "name": "silence_short_noise",
       "status": "passed",
-      "elapsed_s": 11.8,
-      "peak_rss_mb": 1034.0,
+      "elapsed_s": 7.74,
+      "peak_rss_mb": 1072.3,
       "metrics": {
         "audio_seconds": 4.56,
         "chunks": 228,
-        "stream_wall_s": 11.49,
-        "wait_async_wall_s": 0.17,
-        "close_wall_s": 0.17,
-        "session_total_wall_s": 11.66,
-        "main_rtf": 2.5199,
-        "rtf_excluding_chunks_over_500ms": 0.5374,
+        "stream_wall_s": 7.5,
+        "wait_async_wall_s": 0.13,
+        "close_wall_s": 0.13,
+        "session_total_wall_s": 7.62,
+        "main_rtf": 1.6437,
+        "rtf_excluding_chunks_over_500ms": 0.3908,
         "chunk_compute_ms": {
-          "p50": 0.1,
-          "p95": 129.56,
-          "mean": 50.41,
-          "max": 7538.94
+          "p50": 0.06,
+          "p95": 93.19,
+          "mean": 32.88,
+          "max": 4751.92
         },
         "slowest_chunks": [
           {
             "index": 9,
             "start_s": 0.18,
             "end_s": 0.2,
-            "compute_ms": 7538.9,
+            "compute_ms": 4751.9,
             "event_types": []
           },
           {
             "index": 15,
             "start_s": 0.3,
             "end_s": 0.32,
-            "compute_ms": 1503.3,
+            "compute_ms": 962.6,
             "event_types": []
           },
           {
             "index": 223,
             "start_s": 4.46,
             "end_s": 4.48,
-            "compute_ms": 309.8,
+            "compute_ms": 232.1,
             "event_types": []
           },
           {
             "index": 175,
             "start_s": 3.5,
             "end_s": 3.52,
-            "compute_ms": 302.4,
+            "compute_ms": 214.0,
             "event_types": []
           },
           {
-            "index": 127,
-            "start_s": 2.54,
-            "end_s": 2.56,
-            "compute_ms": 266.0,
+            "index": 79,
+            "start_s": 1.58,
+            "end_s": 1.6,
+            "compute_ms": 201.7,
             "event_types": []
           }
         ],
@@ -1332,22 +1743,59 @@
           "identities_resolved": 0,
           "identities_unknown": 0,
           "overlap_utterances": 0,
+          "raw_routes": 0,
           "tse_routes": 0,
           "tse_errors": 0,
-          "bss_deferred_jobs": 0,
-          "bss_revisions_emitted": 0,
+          "tse_targets_requested": 0,
+          "tse_targets_succeeded": 0,
+          "tse_target_failures": 0,
+          "tse_targets_skipped_no_cue": 0,
+          "tse_residual_targets_subtracted": 0,
+          "tse_residual_cancel_skipped": 0,
+          "tse_quality_rejected": 0,
+          "residual_rms": 0.0,
+          "residual_energy_ratio": 0.0,
+          "residual_empty": 0,
+          "bss_jobs": 0,
+          "bss_input_is_residual": 0,
+          "bss_sources_returned": 0,
+          "bss_source_failures": 0,
+          "bss_skipped_residual_empty": 0,
+          "bss_duplicate_speakers": 0,
+          "bss_known_leakage": 0,
+          "bss_recovered_known": 0,
+          "bss_routes": 0,
+          "bss_dropped_jobs": 0,
           "bss_failed_jobs": 0,
+          "asr_requests": 0,
+          "asr_requests_tse": 0,
+          "asr_requests_bss": 0,
+          "asr_requests_raw": 0,
+          "asr_failures": 0,
+          "asr_empty_transcripts": 0,
+          "asr_timeouts": 0,
+          "overlap_branch_timeouts": 0,
+          "late_branch_results_dropped": 0,
+          "overlap_segments_emitted": 0,
+          "raw_fallbacks": 0,
+          "branch_dropped_jobs": 0,
+          "overlap_speakers_detected": 0,
+          "overlap_speakers_known": 0,
+          "overlap_speakers_covered": 0,
+          "uncovered_speakers": 0,
+          "coverage_ratio": 0.0,
           "echo_suppressed_frames": 0,
           "barge_in_candidates": 0,
           "asr_errors": 0,
-          "process_seconds": 11.490853349000872,
-          "max_chunk_seconds": 7.538920644999962
+          "aec_errors": 0,
+          "process_seconds": 7.495163741999022,
+          "max_chunk_seconds": 4.75190186799955
         },
         "speech_segments": [],
         "burst_len_ms": 150,
         "discarded": []
       },
-      "summary": "2s 静音 + 150ms 短促语音 + 2.4s 静音：turn.final=0，utterance.discarded=0，无 ASR/路由误触发，main_rtf=2.520"
+      "summary": "2s 静音 + 150ms 短促语音 + 2.4s 静音：turn.final=0，utterance.discarded=0，无 ASR/路由误触发，main_rtf=1.644"
     }
   },
   "passed": true

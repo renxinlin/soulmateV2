@@ -460,7 +460,7 @@ def check_engine() -> Tuple[Dict[str, Any], str]:
         f"expected enrolled speaker spk1, got {final.speaker_id!r}"
     )
     assert final.source == "raw", f"unexpected route {final.source!r}"
-    assert list(of_type("turn.revision")) == []
+    assert final.revision == 1
     metrics_snapshot = engine.metrics.snapshot()
     assert metrics_snapshot.get("asr_errors", 0) == 0
     metrics = {
@@ -483,7 +483,7 @@ def check_engine() -> Tuple[Dict[str, Any], str]:
             "identities_resolved": metrics_snapshot.get("identities_resolved"),
             "asr_errors": metrics_snapshot.get("asr_errors"),
             "tse_routes": metrics_snapshot.get("tse_routes"),
-            "bss_deferred_jobs": metrics_snapshot.get("bss_deferred_jobs"),
+            "bss_jobs": metrics_snapshot.get("bss_jobs"),
         },
     }
     summary = (

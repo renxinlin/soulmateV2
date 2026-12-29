@@ -189,3 +189,44 @@
    - `scripts/run_microphone.py --help` 与 `_parse_args`/`_build_engine_config` 冒烟通过（默认关闭、`--rtf-avg-log` 开启、`--no-rtf-avg-log` 关闭、`RVI_RTF_AVG_LOG=1` 开启）。
 5. 文档：同步 `README.md`、`docs/01`、`docs/04`、`docs/05`（本节）、`docs/06`。
 6. 边界：仅控制 FunASR tqdm 进度条/`rtf_avg` 诊断输出，不改变推理结果、时延或 GPU/真机验收状态；GPU/真机门禁保持 pending。
+
+## P10 综合重构：无 Arbiter/Floor、TSE→残差 BSS、逐分支 ASR、可选 TTS/AEC（2026-12-29）
+
+1. 目标：按 `docs/15-consolidated-voice-input-overlap-tts-aec-design.md` 完成代码落地并同步测试/脚本/文档，替代 `docs/11`～`docs/14` 中冲突设计；核心目标为删除 Arbiter/Floor/`turn.revision`，固定流程「声纹确认 → 已知且有效 cue 逐个 TSE → 去除有效 TSE 构建残差 → 仅残差 BSS → 所有有效 TSE/BSS 分别 ASR → 仅无有效分离候选时 RAW 兜底」，并新增可选 `src/rvi/tts/` 业务侧 TTS/AEC 集成包（核心/`config.py`/`local_runtime.py` 不导入 TTS/MeloTTS）。
+2. 代码改动：
+   - 删除 `src/rvi/core/arbiter.py`、`src/rvi/core/floor.py` 及 `VoiceInputEngine` floor 参数/导出；删除 `TurnRevisionEvent`/`turn.revision`、`trigger_dialogue`/`floor_reason`、`EngineConfig.wake_words/backchannels/active_dialog_window_ms/require_wake_word_for_new_speaker`；`TurnFinalEvent.revision` 固定 1，`segments` 扩展为权威 `SpeakerSegment`；`UtteranceDiscardedEvent` 增加 `all_branches_failed`/`overlap_join_timeout`。
+   - 新增 `src/rvi/core/overlap.py`（`SpeakerRef`/`ActiveSpeakerSet`/`ResidualBuilder`）与 `src/rvi/core/executors.py`（`call_with_timeout`/`AsrExecutor`/`SeparationScheduler`）；`EngineConfig` 新增重叠/残差/并发字段（`tse_max_targets`、`tse_target_timeout_ms`、`overlap_join_timeout_ms`、`overlap_max_speakers`、`speaker_min_active_ms`、`source_min_rms/ms`、`tse_residual_min_score`、`residual_gain_mode`、`residual_cancel_gain_min/max`、`residual_min_rms/ms`、`asr_max_concurrency`、`asr_task_timeout_ms` 等）。
+   - `engine.py` 重写重叠收敛路径：局部 `OverlapUtteranceContext` 收敛后单次输出不可变 `turn.final`；TSE 逐个目标/失败隔离/质量校验/残差构建/残差空跳过 BSS/BSS 声纹归属去重与已知回填/逐分支 ASR/RAW 兜底；超时以已有结果输出并计 `uncovered_speakers`/`missing_branches`/`late_branch_results_dropped`，无 segment 丢弃计 `all_branches_failed`/`overlap_join_timeout`。
+   - `metrics.py` 同步新指标（TSE 请求/成功/失败/无 cue、TSE 输出 ASR、残差消除/跳过/RMS/能量比/空、BSS jobs/残差输入/返回源/失败/重复/泄漏/回填、ASR TSE/BSS/RAW 请求/失败/空/超时、overlap 超时/晚到/segments、raw fallback、coverage/uncovered、branch_dropped_jobs/source_gated 等），删除旧 revision/deferred 指标；`types.py`/`backends/base.py`/`sim.py`/`mossformer2_bss.py`/`wesep_tse.py`/`local_runtime.py` 同步后端能力/事件/装配；`__init__.py` 清理导出。
+   - 新增可选 `src/rvi/tts/`：`types.py`（AudioFormat/TtsVoice/TtsRequest/AudioChunk/TtsAudio/CancelToken/TtsHandle/PlaybackSink/PlaybackReferenceTap/PlaybackAecSnapshot/异常）、`config.py`（TtsConfig 独立于 EngineConfig）、`audio.py`、`reference.py`（EchoReferenceBuffer）、`session.py`（TtsSession 状态机/取消/打断/旧 epoch/close）、`aec_bridge.py`（TtsAecBridge）、`melotts_backend.py`（懒加载 `supports_streaming=False`、推理串行）；核心与 `rvi.config`/`rvi.local_runtime` 不导入 TTS/MeloTTS。
+3. 关键修复：
+   - `TtsHandle.cancel()` 幂等：连续取消/已完成状态下短路，避免重复触发取消回调；`tests/test_tts_package.py` 增加断言。
+   - e2e 首轮 4/6：`overlap_enrolled_tse` 报 `expected mixed TSE+BSS route on turn 1, got tse`、`overlap_unknown_bss_async` 报 `expected 1 turn.final, got 0`；根因是 `EngineConfig` 默认 `overlap_join_timeout_ms=30000`，而 4 核 CPU 真实 MossFormer2 BSS 对 6.2 s 音频约需 50.4 s，触发 `overlap_join_timeout` 丢弃。用 `/tmp/debug_overlap2.log`、`/tmp/debug_unknown.log` 以长超时复现确认新流程输出 `source="mixed"`、`route_reason="overlap_tse_residual_bss"`/`"overlap_residual_bss"`、`degraded=False`、`revision=1`、segments `spk1:tse + unknown_bss_2:bss` / `unknown_bss_1 + unknown_bss_2`、`coverage_ratio=1.0`、`uncovered=[]`。
+   - `scripts/e2e_latency_report.py` 的 `_engine_config()` 显式设置 CPU 收集/收敛超时覆盖 `overlap_join_timeout_ms=180000`、`tse_target_timeout_ms=120000`、`asr_task_timeout_ms=60000` 并在报告 `engine_config` 如实记录；`EngineConfig` 默认仍为 30000/30000/30000，不改真机默认，不作为门禁通过依据。
+4. 测试迁移与新增：
+   - 新增 `tests/test_overlap_pipeline_contract.py`（24 用例）：核心导入隔离、ResidualBuilder、`call_with_timeout`、AsrExecutor、SeparationScheduler、5 未知默认 2 源 `degraded/coverage=0.4`、fake 5 源 `coverage=1.0`、5 已知 TSE 残差空跳过 BSS、BSS 已知泄漏去重、TSE 超时+BSS 回填+晚到丢弃、`overlap_join_timeout` discard/late drop 等。
+   - 新增 `tests/test_tts_package.py`（25 用例）：TTS 包导入 melo 隔离、值对象/配置、EchoReferenceBuffer、TtsSession 状态机/取消/打断/旧 epoch/close、TtsAecBridge/PlaybackAecSnapshot、MeloTtsBackend fake factory、create_tts_backend/session、`TtsHandle.cancel()` 幂等。
+   - 迁移 `tests/test_engine_integration.py`、`tests/test_llm_correction.py`、`tests/test_config_and_audio.py`、`tests/test_core_components.py`、`tests/conftest.py` 到不可变 `turn.final`/无 Floor/无 revision 契约；首次运行新增测试合跑 49 passed。
+   - `python3 -m compileall -q src scripts tests` 通过；`python3 -m pytest` → **204 passed, 4 skipped**（208 收集项，8.69 s）；覆盖率重跑更新 `artifacts/coverage.txt`（含 vendored 网络/真实加载路径，总 76%，核心编排 78–100%）。
+5. 脚本与产物重跑（真实结果）：
+   - `scripts/simulate_demo.py`：8 场景全部通过，21 事件（场景：single_speaker_turns、overlap_tse_registry、unknown_overlap_residual_bss、tse_failure_fallback_bss、tts_echo_only、tts_near_end_barge_in、no_reference_half_duplex_tail、short_noise_discarded），更新 `artifacts/demo_events.jsonl`/`demo_summary.json`。
+   - `scripts/verify_llm_correction.py`：4/4 通过（prompts/config_and_http/engine_integration/failure_fallback，`final.revision=1`、`route_reason=single_speaker`），更新 `artifacts/llm_correction_verification.json`（2026-12-29T09:16:13Z）。
+   - `scripts/verify_multi_voiceprint.py`：5/5 通过（`engine_contract` 迁移为新事件，`degraded=true`/`uncovered_speakers=["unknown_2"]`/segments alice tse），更新 `artifacts/multi_voiceprint_verification.json`（2026-12-29T09:21:27Z）。
+   - `scripts/benchmark_stream.py`：5 case 全部通过，`bss_nonblocking_verified=true`，`max_main_rtf_mean=0.0138727745563`，更新 `artifacts/benchmark.json`（2026-12-29T09:20:38Z）。
+   - `scripts/verify_local_models.py`：断言更新为 `revision==1`/`bss_jobs` 后重跑 **8/8 通过**，更新 `artifacts/local_models_verification.json`（2026-12-29T09:45:52Z）；全本地引擎单说话人 `source=raw/route_reason=single_speaker/revision=1`。
+   - `scripts/run_microphone.py`：`--async-timeout` help 更新为新异步重叠分支措辞，argparse/compile 通过；未做真实麦克风（环境无音频设备）。
+   - `scripts/e2e_latency_report.py` 完整重跑 **6/6 通过**（PID 2491，耗时约 5 分钟），更新 `artifacts/e2e_latency_report.json`（`generated_at=2026-12-29T09:43:58Z`、`passed=true`）：
+     - `single_short` 1385+2300=3685 ms、`spk1`、main_rtf=1.906；
+     - `multi_turn` 2 个 `turn.final`，第 2 轮 1078+457=1535 ms、main_rtf=1.374；
+     - `overlap_enrolled_tse` 两轮 `overlap_tse_residual_bss` 2 段（`spk1:tse`+`unknown_bss_2:bss`），TSE 2/2、残差 `rms=0.1271`/`energy_ratio=1.0728`、BSS 输入为残差 2/2、`bss_known_leakage=2`、coverage=1.0、degraded=false；第 2 轮 2410+112800=115210 ms（`wait_async` 收敛）；
+     - `overlap_unknown_bss_async` `overlap_residual_bss` 2 段 BSS、最终单事件输出、`wait_async` 34.3 s、收敛 34164 ms、coverage=1.0；
+     - `tts_echo_barge_in` 打断帧偏移 300 ms/音频延迟 500 ms（投影 504.8 ms）、turn.final 1485+2306=3790 ms、`echo_suppressed_frames=22`；
+     - `silence_short_noise` 0 `turn.final`/0 discarded/0 ASR。
+     - 聚合：7 个 turn，端点音频延迟 1078.1–11024.8 ms，`finalize_call_ms` 456.9–112800 ms，`projected_e2e_ms` 1534.9–123824.7 ms，`barge_in_audio_ms=500.0`，`main_rtf_max=2.6725`。
+6. 文档同步：
+   - `README.md` 重写核心流程/事件契约/目录/最小示例/TTS 接入/限制/实测结果；`docs/01` v2.0 已完成；`docs/02`、`docs/03`（M12-1～M12-9 勾选、M12-10 pending）、`docs/06`、`docs/07`、`docs/09`、`docs/10`、`docs/11`～`docs/14` 取代声明已更新；
+   - `docs/04` 增补 2026-12-29 验证章节（测试 204/4、覆盖率 76%、demo 21 事件、benchmark 0.0139、新增 D-10/D-11、新 FR-01～17 追踪矩阵、真实门禁 pending）；
+   - `docs/08` 按新 e2e artifact 重写（6 场景新路由/segments/延时/指标/CPU 超时覆盖/历史对比）；
+   - `docs/15` 状态改为已落地实现，7.1 标注测试通过，7.2 维持真实门禁 pending，7.3 记录实现决策（默认 `residual_gain_mode="unit"`、逐目标异步 ASR、默认超时、多段顶层 `source="mixed"`/route_reason 组合、无旧字段兼容壳、MeloTTS `supports_streaming=False`、可选包位置），新增 7.4 验证记录；本 P10。
+7. 边界与待办：真实 GPU/真机精度/时延/显存、真实 TSE 残差消除标定、5 源真实 BSS、真实 MeloTTS 权重/许可证/播放设备 AEC 回环、真实 LLM 服务端、真机麦克风与 8 小时稳定性均保持 pending；CPU e2e 延迟数据（端点 1078–1485 ms、打断 500 ms、重叠收敛 34–113 s、chunk P95 92–143 ms）与 `bss_known_leakage=2` 仅作 CPU 参考与信号，不构成发布批准。
+8. 提交与推送：中文提交后使用临时 `GIT_ASKPASS` 与网络参数 `-c http.version=HTTP/1.1 -c http.postBuffer=52428800 -c http.curloptResolve=github.com:443:140.82.112.3` push origin/main；临时脚本用后删除，未在仓库/`.git/config`/日志中写入 Token。

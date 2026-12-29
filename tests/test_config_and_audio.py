@@ -26,25 +26,49 @@ def test_default_config_derived_values() -> None:
     assert cfg.overlap_min_samples == 2560
     assert cfg.echo_tail_samples == 3200
     assert cfg.ring_samples == 480000
-    assert cfg.active_dialog_window_samples == 320000
-    assert cfg.wake_words == ("小伴",)
-    assert "ok" in cfg.backchannels
-    assert "OK" not in cfg.backchannels
     assert cfg.tse_min_cue_similarity == 0.5
     assert cfg.rtf_avg_log_enabled is False
+    # New overlap/TSE/residual/BSS/ASR orchestration defaults.
+    assert cfg.tse_max_targets == 8
+    assert cfg.tse_target_timeout_ms == 30000
+    assert cfg.overlap_join_timeout_ms == 30000
+    assert cfg.overlap_max_speakers == 8
+    assert cfg.speaker_min_active_ms == 100
+    assert cfg.source_min_rms == 1e-4
+    assert cfg.source_min_ms == 50
+    assert cfg.tse_residual_min_score == 0.5
+    assert cfg.residual_gain_mode == "unit"
+    assert cfg.residual_cancel_gain_min == 0.0
+    assert cfg.residual_cancel_gain_max == 1.0
+    assert cfg.residual_min_rms == 1e-3
+    assert cfg.residual_min_ms == 100
+    assert cfg.asr_max_concurrency == 1
+    assert cfg.asr_task_timeout_ms == 30000
+    assert not hasattr(cfg, "wake_words")
+    assert not hasattr(cfg, "backchannels")
+    assert not hasattr(cfg, "active_dialog_window_ms")
+    assert not hasattr(cfg, "require_wake_word_for_new_speaker")
 
 
 def test_config_valid_custom_override() -> None:
     cfg = EngineConfig(
         max_utterance_ms=1000,
-        require_wake_word_for_new_speaker=False,
-        wake_words=(" 小伴 ", "你好"),
-        backchannels=(" 嗯 ", "OK"),
+        tse_max_targets=3,
+        overlap_max_speakers=4,
+        residual_gain_mode="ls",
+        residual_cancel_gain_min=0.1,
+        residual_cancel_gain_max=0.9,
+        asr_max_concurrency=2,
+        llm_glossary=(" 小伴 ", "你好", "小伴"),
     )
     assert cfg.max_utterance_ms == 1000
-    assert cfg.wake_words == ("小伴", "你好")
-    assert cfg.backchannels == ("嗯", "ok")
-    assert cfg.require_wake_word_for_new_speaker is False
+    assert cfg.tse_max_targets == 3
+    assert cfg.overlap_max_speakers == 4
+    assert cfg.residual_gain_mode == "ls"
+    assert cfg.residual_cancel_gain_min == 0.1
+    assert cfg.residual_cancel_gain_max == 0.9
+    assert cfg.asr_max_concurrency == 2
+    assert cfg.llm_glossary == ("小伴", "你好")
 
 
 @pytest.mark.parametrize(
@@ -84,7 +108,24 @@ def test_config_valid_custom_override() -> None:
         {"bss_max_sources": 0},
         {"ring_seconds": 5},
         {"diar_history_s": 40},
-        {"wake_words": (" ", "")},
+        {"tse_max_targets": 0},
+        {"tse_target_timeout_ms": 0},
+        {"overlap_join_timeout_ms": 0},
+        {"overlap_max_speakers": 0},
+        {"overlap_max_speakers": 9},
+        {"speaker_min_active_ms": 0},
+        {"source_min_rms": 0.0},
+        {"source_min_ms": 0},
+        {"tse_residual_min_score": -0.1},
+        {"tse_residual_min_score": 1.1},
+        {"residual_gain_mode": "bogus"},
+        {"residual_cancel_gain_min": -0.1},
+        {"residual_cancel_gain_max": 1.1},
+        {"residual_cancel_gain_min": 0.8, "residual_cancel_gain_max": 0.2},
+        {"residual_min_rms": 0.0},
+        {"residual_min_ms": 0},
+        {"asr_max_concurrency": 0},
+        {"asr_task_timeout_ms": 0},
     ],
 )
 def test_config_rejects_invalid(kwargs) -> None:

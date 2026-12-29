@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-26T10:11:06.491416+00:00",
+  "generated_at": "2026-12-29T09:16:13.233670+00:00",
   "verification_scope": "本地 loopback mock OpenAI 兼容服务验证：配置校验 → HTTP 请求/响应契约 → 引擎尾部接入 → 失败回退；未调用真实 LLM，不代表真实纠错准确率、真实服务端时延或 GPU/真机发布门禁",
   "environment": {
     "python": "3.12.16",
@@ -31,7 +31,7 @@
     },
     "config_and_http": {
       "status": "passed",
-      "elapsed_s": 0.005,
+      "elapsed_s": 0.004,
       "metrics": {
         "invalid_configs_rejected": 5,
         "endpoint": "/v1/chat/completions",
@@ -46,33 +46,37 @@
     },
     "engine_integration": {
       "status": "passed",
-      "elapsed_s": 0.025,
+      "elapsed_s": 0.02,
       "metrics": {
         "final_text": "小伴，今天天气怎么样？",
         "raw_text": "小半，今天天汽怎么样",
-        "trigger_dialogue": true,
-        "floor_reason": "wake_word",
-        "glossary_contains_wake_word": true,
+        "revision": 1,
+        "route_reason": "single_speaker",
+        "glossary": [
+          "天气",
+          "小伴"
+        ],
         "llm_correction_requests": 1,
         "llm_correction_changed": 1,
         "llm_correction_errors": 0,
-        "llm_correction_seconds": 0.001266
+        "llm_correction_seconds": 0.000977
       },
-      "summary": "配置驱动的 build_local_engine 自动装配服务端 corrector：ASR 原文“小半，今天天汽怎么样”经 HTTP 纠错为“小伴，今天天气怎么样？”，并触发 wake_word Floor"
+      "summary": "配置驱动的 build_local_engine 自动装配服务端 corrector：ASR 原文“小半，今天天汽怎么样”经 HTTP 纠错为“小伴，今天天气怎么样？”，输出不可变 turn.final（revision=1）"
     },
     "failure_fallback": {
       "status": "passed",
-      "elapsed_s": 0.02,
+      "elapsed_s": 0.011,
       "metrics": {
         "http_status_injected": 503,
         "final_text": "小伴，今天天汽怎么样",
         "raw_preserved": true,
-        "trigger_dialogue": true,
+        "revision": 1,
+        "route_reason": "single_speaker",
         "llm_correction_requests": 1,
         "llm_correction_errors": 1,
         "llm_correction_changed": 0
       },
-      "summary": "mock 服务返回 HTTP 503 时，引擎回退保留原始 ASR 文本、计数 llm_correction_errors=1 且主链路/Floor 不中断"
+      "summary": "mock 服务返回 HTTP 503 时，引擎回退保留原始 ASR 文本、计数 llm_correction_errors=1 且主链路不中断"
     }
   },
   "passed": true,

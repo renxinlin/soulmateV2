@@ -16,7 +16,13 @@ from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 from ..audio import rms
-from ..types import AsrResult, BssSource, DiarizationResult
+from ..types import (
+    AsrResult,
+    BssCapability,
+    BssSource,
+    DiarizationResult,
+    TseCapability,
+)
 
 SAMPLE_RATE = 16000
 N_BANDS = 24
@@ -382,6 +388,13 @@ class SpectralTseBackend:
         self.gate_slope = gate_slope
         self.gate_center = gate_center
 
+    def capability(self) -> TseCapability:
+        return TseCapability(
+            max_targets=8,
+            supports_batch=False,
+            supports_quality_score=False,
+        )
+
     def extract(
         self,
         audio: np.ndarray,
@@ -452,6 +465,9 @@ class SpectralBssBackend:
         self._templates = np.stack(templates) if templates else np.zeros((0, N_BANDS))
         self._profiles = np.stack(profiles) if profiles else np.zeros((0, N_BANDS))
 
+    def capability(self) -> BssCapability:
+        return BssCapability(max_sources=max(1, len(self._names)))
+
     def separate(
         self,
         audio: np.ndarray,
@@ -496,8 +512,13 @@ class SpectralBssBackend:
             return []
         top = max(level for level, _, _ in selected)
         return [
-            BssSource(audio=src, confidence=float(min(1.0, level / max(top, 1e-9))))
-            for level, _, src in selected
+            BssSource(
+                audio=src,
+                confidence=float(min(1.0, level / max(top, 1e-9))),
+                source_id=f"bss-{idx}",
+                quality=float(level),
+            )
+            for idx, (level, _, src) in enumerate(selected)
         ]
 
 

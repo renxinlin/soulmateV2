@@ -8,9 +8,13 @@ with the chunk/audio timeline and wall-clock compute time, and derives:
 
 * ``endpoint_audio_latency_ms``: true end of user speech -> the audio position
   where ``turn.final`` was emitted (includes VAD endpoint confirmation, queue
-  drain, engine ``end_silence_ms`` and ``post_roll_ms``),
-* ``finalize_call_ms``: compute time of the ``process_chunk`` call that
-  produced ``turn.final`` (diarization tail, TSE when routed, ASR),
+  drain, engine ``end_silence_ms`` and ``post_roll_ms``); for async overlap
+  convergence it reflects the chunk/wait boundary where the single immutable
+  ``turn.final`` (with authoritative ``segments``) arrived,
+* ``finalize_call_ms``: compute/wait time of the call that produced
+  ``turn.final`` (single-speaker ASR, or overlap convergence waiting for
+  TSE -> residual BSS -> per-branch ASR; async overlap may converge during
+  ``wait_async``/``close``),
 * ``projected_e2e_ms``: endpoint audio latency + finalize compute (assuming a
   real-time feed without pipeline backlog; see ``main_rtf`` and chunk p95).
 
@@ -60,8 +64,8 @@ ORDER = [
 TIMEOUTS = {
     "single_short": 180,
     "multi_turn": 240,
-    "overlap_enrolled_tse": 300,
-    "overlap_unknown_bss_async": 360,
+    "overlap_enrolled_tse": 420,
+    "overlap_unknown_bss_async": 420,
     "tts_echo_barge_in": 240,
     "silence_short_noise": 120,
 }
@@ -81,14 +85,20 @@ LATENCY_DEFINITIONS = {
         "包含 FSMN-VAD 固定 800ms 结束确认、适配器一帧队列延迟、"
         "引擎 end_silence_ms=500 与 post_roll_ms=100"
     ),
-    "finalize_call_ms": "发出 turn.final 的那次 process_chunk 调用计算耗时（含 diar 尾块、TSE 路由、ASR）",
+    "finalize_call_ms": (
+        "发出 turn.final 的那次处理/收尾调用耗时（单说话人为 ASR；重叠收敛为"
+        "逐个 TSE、残差 BSS、分路 ASR 的等待与收敛；异步重叠可能在 wait_async/close 发出）"
+    ),
     "projected_e2e_ms": (
         "endpoint_audio_latency_ms + finalize_call_ms；假设 20ms 块按实时节奏喂入"
         "且主链路无积压（主链路是否跟得上见 main_rtf 与 chunk p95/max）"
     ),
     "speech_started_audio_ms": "真实语音开始样本到 speech.started 发出所在 chunk 末尾的音频时间差",
     "barge_in_audio_ms": "真实近端说话开始样本到 barge_in.candidate 发出所在 chunk 末尾的音频时间差",
-    "bss_revision_wait_after_final_ms": "turn.final 已发出后，后台 BSS 完成并发出 turn.revision 的墙钟等待",
+    "overlap_async_wait_s": (
+        "流式音频喂完后 wait_async 与 close 阶段等待异步重叠分支（TSE→残差 BSS→分路 ASR）"
+        "收敛的墙钟耗时；最终只输出一个不可变 turn.final，无 turn.revision"
+    ),
     "main_rtf": "process_chunk 累计计算时间 / 音频时长；CPU 上 >1 表示处理速度慢于实时",
     "rtf_excluding_chunks_over_500ms": (
         "剔除 >500ms 的块（模型首次加载/终结计算尖峰）后的累计计算时间 / 音频时长，"
@@ -138,6 +148,20 @@ def _pct(values: List[float], p: float) -> float:
     return float(ordered[lo] + (ordered[hi] - ordered[lo]) * (idx - lo))
 
 
+def _engine_config():
+    from rvi.config import EngineConfig
+
+    # CPU smoke on 4 cores needs ~40-50 s for residual MossFormer2 BSS on a
+    # 5-7 s utterance; keep the real pipeline convergence test correct under
+    # CPU while reporting the override explicitly in engine_config.  These
+    # are CPU verification timeouts, not calibrated GPU/real-device defaults.
+    return EngineConfig(
+        overlap_join_timeout_ms=180000,
+        tse_target_timeout_ms=120000,
+        asr_task_timeout_ms=60000,
+    )
+
+
 def _build_engine(enroll: bool = True):
     from rvi.local_runtime import (
         build_local_backends,
@@ -145,8 +169,9 @@ def _build_engine(enroll: bool = True):
         register_speaker_reference,
     )
 
-    backends = build_local_backends()
-    engine = build_local_engine(backends=backends)
+    cfg = _engine_config()
+    backends = build_local_backends(config=cfg)
+    engine = build_local_engine(config=cfg, backends=backends)
     if enroll:
         s1 = _load_sample("speaker1_a_cn_16k.wav")
         profile = engine.enroll("spk1", s1)
@@ -355,11 +380,47 @@ def _base_metrics(session: Dict[str, Any]) -> Dict[str, Any]:
                 "identities_resolved",
                 "identities_unknown",
                 "overlap_utterances",
+                "raw_routes",
                 "tse_routes",
                 "tse_errors",
-                "bss_deferred_jobs",
-                "bss_revisions_emitted",
+                "tse_targets_requested",
+                "tse_targets_succeeded",
+                "tse_target_failures",
+                "tse_targets_skipped_no_cue",
+                "tse_residual_targets_subtracted",
+                "tse_residual_cancel_skipped",
+                "tse_quality_rejected",
+                "residual_rms",
+                "residual_energy_ratio",
+                "residual_empty",
+                "bss_jobs",
+                "bss_input_is_residual",
+                "bss_sources_returned",
+                "bss_source_failures",
+                "bss_skipped_residual_empty",
+                "bss_duplicate_speakers",
+                "bss_known_leakage",
+                "bss_recovered_known",
+                "bss_routes",
+                "bss_dropped_jobs",
                 "bss_failed_jobs",
+                "asr_requests",
+                "asr_requests_tse",
+                "asr_requests_bss",
+                "asr_requests_raw",
+                "asr_failures",
+                "asr_empty_transcripts",
+                "asr_timeouts",
+                "overlap_branch_timeouts",
+                "late_branch_results_dropped",
+                "overlap_segments_emitted",
+                "raw_fallbacks",
+                "branch_dropped_jobs",
+                "overlap_speakers_detected",
+                "overlap_speakers_known",
+                "overlap_speakers_covered",
+                "uncovered_speakers",
+                "coverage_ratio",
                 "echo_suppressed_frames",
                 "barge_in_candidates",
                 "asr_errors",
@@ -441,6 +502,19 @@ def _turn_latency(
         "language": data.get("language"),
         "text": data.get("text"),
         "revision": data.get("revision"),
+        "segments": [
+            {
+                "speaker_id": seg.get("speaker_id"),
+                "text": seg.get("text"),
+                "confidence": round(float(seg.get("confidence", 0.0)), 4),
+                "source": seg.get("source"),
+                "route_reason": seg.get("route_reason"),
+                "fallback": bool(seg.get("fallback", False)),
+            }
+            for seg in (data.get("segments") or [])
+        ],
+        "missing_branches": list(data.get("missing_branches") or []),
+        "uncovered_speakers": list(data.get("uncovered_speakers") or []),
     }
 
 
@@ -486,8 +560,13 @@ def check_single_short() -> Tuple[Dict[str, Any], str]:
     final = finals[0]
     assert final["phase"] == "stream", "turn.final did not arrive during streaming"
     assert final["data"].get("source") == "raw"
+    assert final["data"].get("route_reason") == "single_speaker"
+    assert final["data"].get("revision") == 1
     assert final["data"].get("speaker_id") == "spk1"
     assert (final["data"].get("text") or "").strip(), "empty ASR text"
+    segments = final["data"].get("segments") or []
+    assert len(segments) == 1 and segments[0].get("source") == "raw"
+    assert segments[0].get("route_reason") == "single_speaker"
 
     _, turns = _turn_payload(session, [(0, int(s1.size))])
     metrics = _base_metrics(session)
@@ -542,6 +621,13 @@ def check_multi_turn() -> Tuple[Dict[str, Any], str]:
         )
         data = final["data"]
         assert data.get("source") == "raw", f"unexpected source {data.get('source')}"
+        assert data.get("route_reason") == "single_speaker", (
+            f"unexpected route_reason {data.get('route_reason')!r}"
+        )
+        assert data.get("revision") == 1, "turn.final revision must be 1"
+        assert len(data.get("segments") or []) == 1, (
+            "single-speaker turn must carry one authoritative segment"
+        )
         assert (data.get("text") or "").strip(), f"empty text for turn {index + 1}"
         assert not bool(data.get("overlap", False)), "unexpected overlap route"
 
@@ -592,28 +678,45 @@ def check_overlap_enrolled_tse() -> Tuple[Dict[str, Any], str]:
     ]
 
     engine = _build_engine()
-    session = _stream_session(engine, mic)
+    session = _stream_session(engine, mic, wait_timeout=240.0)
     finals = _entries_of(session, "turn.final")
     assert len(finals) == 2, f"expected 2 turn.final, got {len(finals)}"
+    assert _entries_of(session, "turn.revision") == [], (
+        "removed turn.revision must never be emitted"
+    )
     for index, final in enumerate(finals):
-        assert final["phase"] == "stream", (
-            f"turn {index + 1} turn.final did not arrive during streaming"
-        )
         data = final["data"]
         assert bool(data.get("overlap", False)), (
             f"expected overlap=True on turn {index + 1}"
         )
-        assert data.get("source") == "tse", (
-            f"expected TSE route on turn {index + 1}, got {data.get('source')}"
+        assert data.get("source") == "mixed", (
+            f"expected mixed TSE+BSS route on turn {index + 1}, got {data.get('source')}"
         )
-        assert data.get("degraded") is False, "TSE route should not be degraded"
-        assert str(data.get("route_reason", "")).startswith("overlap_tse"), (
+        assert data.get("route_reason") == "overlap_tse_residual_bss", (
             f"unexpected route_reason {data.get('route_reason')!r}"
         )
+        assert data.get("degraded") is False, (
+            f"expected full TSE+residual BSS coverage on turn {index + 1}"
+        )
+        assert data.get("revision") == 1, "turn.final revision must be 1"
         assert data.get("speaker_id") == "spk1", (
             f"expected spk1 cue on turn {index + 1}, got {data.get('speaker_id')!r}"
         )
         assert (data.get("text") or "").strip(), "empty TSE ASR text"
+        final_segments = data.get("segments") or []
+        assert any(
+            seg.get("speaker_id") == "spk1" and seg.get("source") == "tse"
+            for seg in final_segments
+        ), f"missing TSE segment for spk1 on turn {index + 1}"
+        assert any(seg.get("source") == "bss" for seg in final_segments), (
+            f"missing residual BSS segment on turn {index + 1}"
+        )
+        assert not data.get("uncovered_speakers"), (
+            f"unexpected uncovered speakers on turn {index + 1}"
+        )
+        assert not data.get("missing_branches"), (
+            f"unexpected missing branches on turn {index + 1}"
+        )
 
     _, turns = _turn_payload(session, segments)
     metrics = _base_metrics(session)
@@ -635,18 +738,30 @@ def check_overlap_enrolled_tse() -> Tuple[Dict[str, Any], str]:
                         float(final["data"].get("identity_confidence", 0.0)), 4
                     ),
                     "degraded": bool(final["data"].get("degraded", False)),
+                    "phase": final["phase"],
+                    "segments": [
+                        {
+                            "speaker_id": seg.get("speaker_id"),
+                            "text": seg.get("text"),
+                            "source": seg.get("source"),
+                            "route_reason": seg.get("route_reason"),
+                        }
+                        for seg in (final["data"].get("segments") or [])
+                    ],
                 }
                 for final in finals
             ],
         }
     )
     warm = turns[1]
+    warm_final = finals[1]
     summary = (
-        f"已注册目标重叠（TSE）两轮：第二轮（热）结束→turn.final 音频延迟 "
-        f"{warm['endpoint_audio_latency_ms']:.0f}ms + 终结计算（TSE+ASR）"
+        f"已注册目标重叠（TSE→残差 BSS）两轮：第二轮（热）结束→turn.final 音频延迟 "
+        f"{warm['endpoint_audio_latency_ms']:.0f}ms + 收敛等待/计算"
         f"{warm['finalize_call_ms']:.0f}ms = 预计端到端 "
         f"{warm['projected_e2e_ms']:.0f}ms，route={warm['route_reason']}，"
-        f"overlap_ratio={warm['overlap_ratio']:.2f}"
+        f"segments={len(warm_final['data'].get('segments') or [])}，"
+        f"phase={warm_final['phase']}，overlap_ratio={warm['overlap_ratio']:.2f}"
     )
     return metrics, summary
 
@@ -664,37 +779,43 @@ def check_overlap_unknown_bss_async() -> Tuple[Dict[str, Any], str]:
     engine = _build_engine(enroll=False)
     session = _stream_session(engine, mic, wait_timeout=180.0)
     finals = _entries_of(session, "turn.final")
-    revisions = _entries_of(session, "turn.revision")
+    assert _entries_of(session, "turn.revision") == [], (
+        "removed turn.revision must never be emitted"
+    )
     assert len(finals) == 1, f"expected 1 turn.final, got {len(finals)}"
     final = finals[0]
-    assert final["phase"] == "stream", "turn.final did not arrive during streaming"
     data = final["data"]
     assert bool(data.get("overlap", False)), "expected overlap=True"
-    assert data.get("source") == "raw_degraded", (
-        f"expected raw_degraded, got {data.get('source')}"
+    assert data.get("source") == "mixed", (
+        f"expected mixed residual BSS route, got {data.get('source')}"
     )
-    assert data.get("degraded") is True, "raw_degraded should be degraded"
-    assert data.get("route_reason") == "no_cue", (
-        f"expected no_cue, got {data.get('route_reason')!r}"
+    assert data.get("route_reason") == "overlap_residual_bss", (
+        f"expected overlap_residual_bss, got {data.get('route_reason')!r}"
     )
+    assert data.get("degraded") is False, (
+        "residual BSS should cover both unknown speakers"
+    )
+    assert data.get("revision") == 1, "turn.final revision must be 1"
     assert (data.get("text") or "").strip(), "empty raw ASR text"
-    assert revisions, "expected at least one async turn.revision"
-    revision = revisions[0]
-    rev_data = revision["data"]
-    assert rev_data.get("source") == "bss", "revision source must be bss"
-    assert rev_data.get("revision_of") == data.get("utt_id"), (
-        "revision must refer to the finalized utterance"
+    segments = data.get("segments") or []
+    assert len(segments) >= 2, (
+        f"expected residual BSS segments for two speakers, got {len(segments)}"
     )
-    segments = rev_data.get("segments") or []
-    assert segments, "BSS revision should contain separated speaker segments"
+    assert all(seg.get("source") == "bss" for seg in segments), (
+        "all unknown-overlap segments should come from residual BSS"
+    )
+    assert {seg.get("speaker_id") for seg in segments} >= {
+        "unknown_bss_1",
+        "unknown_bss_2",
+    }, "expected stable unknown_bss_1/2 speaker ids"
+    assert all((seg.get("text") or "").strip() for seg in segments), (
+        "empty BSS segment ASR text"
+    )
 
     _, turns = _turn_payload(session, [(0, length)])
     metrics = _base_metrics(session)
-    revision_wait_ms = revision["wall_ms"] - final["wall_ms"]
-    projected_bss_ms = (
-        turns[0]["endpoint_audio_latency_ms"]
-        + turns[0]["finalize_call_ms"]
-        + revision_wait_ms
+    overlap_wait_s = (
+        float(session["wait_async_wall_s"]) + float(session["close_wall_s"])
     )
     metrics.update(
         {
@@ -707,32 +828,33 @@ def check_overlap_unknown_bss_async() -> Tuple[Dict[str, Any], str]:
                 "route_reason": data.get("route_reason"),
                 "overlap_ratio": round(float(data.get("overlap_ratio", 0.0)), 4),
                 "degraded": bool(data.get("degraded", False)),
+                "phase": final["phase"],
             },
-            "bss_revision": {
-                "phase": revision["phase"],
-                "revision": rev_data.get("revision"),
-                "source": rev_data.get("source"),
+            "overlap_convergence": {
+                "phase": final["phase"],
                 "segments": [
                     {
                         "speaker_id": seg.get("speaker_id"),
                         "text": seg.get("text"),
-                        "confidence": round(float(seg.get("confidence", 0.0)), 4),
+                        "confidence": round(
+                            float(seg.get("confidence", 0.0)), 4
+                        ),
                         "source": seg.get("source"),
+                        "route_reason": seg.get("route_reason"),
                     }
                     for seg in segments
                 ],
-                "bss_revision_wait_after_final_ms": round(revision_wait_ms, 1),
-                "projected_bss_revision_ms": round(projected_bss_ms, 1),
+                "overlap_async_wait_s": round(overlap_wait_s, 3),
             },
         }
     )
     turn = turns[0]
     summary = (
-        f"未知说话人重叠（异步 BSS）：turn.final 音频延迟 "
-        f"{turn['endpoint_audio_latency_ms']:.0f}ms + 终结算力 "
-        f"{turn['finalize_call_ms']:.0f}ms；turn.final 后等待 BSS 修正 "
-        f"{revision_wait_ms / 1000.0:.1f}s，预计 BSS 修正总延时 "
-        f"{projected_bss_ms / 1000.0:.1f}s，分源 {len(segments)} 段"
+        f"未知说话人重叠（残差 BSS 异步收敛）：turn.final 于 {final['phase']} "
+        f"阶段发出，音频延迟 {turn['endpoint_audio_latency_ms']:.0f}ms + "
+        f"收敛等待/计算 {turn['finalize_call_ms']:.0f}ms；流式结束后异步等待 "
+        f"{overlap_wait_s:.1f}s，route={data.get('route_reason')}，"
+        f"最终单事件输出 {len(segments)} 段 segments"
     )
     return metrics, summary
 
@@ -844,10 +966,8 @@ def check_silence_short_noise() -> Tuple[Dict[str, Any], str]:
     engine = _build_engine(enroll=False)
     session = _stream_session(engine, mic, wait_timeout=5.0)
     finals = _entries_of(session, "turn.final")
-    revisions = _entries_of(session, "turn.revision")
     discarded = _entries_of(session, "utterance.discarded")
     assert not finals, f"short burst triggered {len(finals)} turn.final"
-    assert not revisions, "short burst triggered turn.revision"
     metrics = _base_metrics(session)
     metrics.update(
         {
@@ -944,9 +1064,7 @@ def _environment_info() -> Dict[str, Any]:
 
 
 def _engine_config_dict() -> Dict[str, Any]:
-    from rvi.config import EngineConfig
-
-    cfg = dataclasses.asdict(EngineConfig())
+    cfg = dataclasses.asdict(_engine_config())
     return {key: (list(value) if isinstance(value, tuple) else value) for key, value in cfg.items()}
 
 

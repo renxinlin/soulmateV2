@@ -74,7 +74,7 @@ artifacts/voiceprint_refs/
 ### 2.3 TSE 多参考匹配
 
 - `WesepOnnxRunner.register_reference(audio, speaker_id, embedding)` 使用 `RLock` 追加参考 `(unit_cue, ref_audio, speaker_id)`；同一说话人可注册多条。
-- `match_reference(cue) -> (speaker_id, score)`：校验维度一致后遍历全部参考取最大余弦；低于 `min_similarity` 或无参考抛 `BackendUnavailableError`（引擎捕获并回退 RAW_DEGRADED + BSS）。
+- `match_reference(cue) -> (speaker_id, score)`：校验维度一致后遍历全部参考取最大余弦；低于 `min_similarity` 或无参考抛 `BackendUnavailableError`（按 `docs/15`：该目标 TSE 失败/跳过，不参与残差消除，保留在残差中由 BSS 兜底，最终必要时 RAW 兜底）。
 - 新增接口：`reference_count`、`reference_speakers()`、`clear_references()`；`WesepOnlineBsrnnBackend` 原样转发，未装配本地 runner 时 `match_reference` 抛 `BackendUnavailableError`。
 - `WesepOnlineBsrnnBackend.__call__` / `extract` 从最佳参考中取对应参考波形送入 ONNX；cue 匹配阈值默认 0.50。
 - 引擎路由：重叠且启用 TSE 时，若注册库已解析说话人身份，则 `cue_for(speaker_id, query=track.embedding)` 选择最相近模板；否则回退 track 累积 embedding。

@@ -1,4 +1,4 @@
-"""Unit tests for core components: metrics, registry, tracks, floor, arbiter."""
+"""Unit tests for core components: metrics, registry, tracks, event contracts."""
 
 from __future__ import annotations
 
@@ -10,26 +10,24 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
+import importlib
+
 from rvi import (
     EngineConfig,
-    FloorManager,
     Metrics,
     SpeakerTrack,
     TrackManager,
     VoiceprintRegistry,
 )
 from rvi.backends.sim import SpectralVoiceprintBackend, synth_voice
-from rvi.core.arbiter import ResultArbiter
 from rvi.core.metrics import REQUIRED_METRICS
 from rvi.core.registry import EnrollmentRejected
-from rvi.core.floor import FloorManager as FloorManagerDirect
 from rvi.types import (
     BargeInCandidateEvent,
     IdentificationResult,
     SpeakerSegment,
     SpeechStartedEvent,
     TurnFinalEvent,
-    TurnRevisionEvent,
     UtteranceDiscardedEvent,
     VoiceProfile,
     event_to_dict,
@@ -59,7 +57,6 @@ def _final_event(
     speaker: str = "alice",
     text: str = "hello",
     segments=None,
-    revision: int = 1,
     start: int = 0,
     end: int = 16000,
 ) -> TurnFinalEvent:
@@ -75,7 +72,6 @@ def _final_event(
         overlap=False,
         source="raw",
         text=text,
-        revision=revision,
         segments=tuple(segments),
     )
 
@@ -502,158 +498,89 @@ def test_speaker_track_and_manager() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Floor manager
+# Removed Floor / Arbiter capabilities
 # ---------------------------------------------------------------------------
-def test_floor_policy_and_window() -> None:
-    f = FloorManager(active_dialog_window_samples=1000)
-    assert f.current_speaker is None and f.last_active_sample is None
-    assert f.decide("", "alice", 0).reason == "empty"
-    d = f.decide("你好", "alice", 0)
-    assert d.trigger is False and d.reason == "no_wake_word"
-    d = f.decide("小伴，在吗？", "alice", 10)
-    assert d.trigger is True and d.reason == "wake_word"
-    assert f.current_speaker == "alice" and f.last_active_sample == 10
-    d = f.decide("今天天气不错", "alice", 100)
-    assert d.trigger is True and d.reason == "active_dialog"
-    assert f.last_active_sample == 100
-    d = f.decide("我也想说", "bob", 200)
-    assert d.trigger is False and d.reason == "other_speaker"
-    d = f.decide("好的！", "bob", 300)
-    assert d.trigger is False and d.reason == "backchannel"
-    d = f.decide("嗯", "alice", 400)
-    assert d.trigger is False and d.reason == "backchannel"
-    f.refresh(500)
-    assert f.last_active_sample == 500
-    d = f.decide("继续", "alice", 1500)
-    assert d.trigger is True and d.reason == "active_dialog"
-    # Window is measured from the last active sample (1500); >1000 gap expires.
-    d = f.decide("还在吗", "alice", 2601)
-    assert d.trigger is False and d.reason == "no_wake_word"
-    assert f.current_speaker is None
-    # A wake word always claims the floor, even for a different speaker.
-    f.decide("小伴", "alice", 3000)
-    d = f.decide("小伴帮我", "bob", 3100)
-    assert d.trigger is True and d.reason == "wake_word" and f.current_speaker == "bob"
-    f.refresh(3500)
-    assert f.last_active_sample == 3500
+def test_floor_and_arbiter_are_removed() -> None:
+    import rvi
+    import rvi.types as rvi_types
 
-    f2 = FloorManager(require_wake_word_for_new_speaker=False, active_dialog_window_samples=100)
-    d = f2.decide("hello", "x", 0)
-    assert d.trigger is True and d.reason == "first_turn" and f2.current_speaker == "x"
-    assert f2.decide("yo", "y", 50).reason == "other_speaker"
-    assert f2.decide("yo", "y", 200).reason == "first_turn"
-    f2.reset()
-    assert f2.current_speaker is None
-
-    cfg = EngineConfig(require_wake_word_for_new_speaker=False, active_dialog_window_ms=250)
-    from_cfg = FloorManagerDirect.from_config(cfg)
-    assert from_cfg.require_wake_word_for_new_speaker is False
-    assert from_cfg.active_dialog_window_samples == 4000
-    assert from_cfg.decide("hello", "x", 0).reason == "first_turn"
-    with pytest.raises(ValueError):
-        FloorManager(wake_words=())
-    with pytest.raises(ValueError):
-        FloorManager(active_dialog_window_samples=0)
+    for name in ("core.floor", "core.arbiter"):
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module(f"rvi.{name}")
+    assert not hasattr(rvi, "FloorManager")
+    assert not hasattr(rvi, "ResultArbiter")
+    assert not hasattr(rvi_types, "TurnRevisionEvent")
+    for name in ("FloorManager", "FloorDecision", "ResultArbiter"):
+        assert name not in getattr(rvi, "__all__", ())
+    for field in (
+        "wake_words",
+        "backchannels",
+        "active_dialog_window_ms",
+        "require_wake_word_for_new_speaker",
+    ):
+        assert not hasattr(EngineConfig(), field)
 
 
-# ---------------------------------------------------------------------------
-# Result arbiter
-# ---------------------------------------------------------------------------
-def test_arbiter_register_and_revisions() -> None:
-    arb = ResultArbiter()
-    ev = _final_event("u1", "alice", "hello", start=100, end=5000)
-    with pytest.raises(ValueError):
-        arb.register_final(_final_event("", "alice", "x"))
-    arb.register_final(ev)
-    assert len(arb) == 1
-    assert arb.canonical_of("u1") is ev
-    assert arb.canonical_of("missing") is None
-    copy = arb.canonical
-    copy.clear()
-    assert len(arb) == 1
-    assert arb.all_canonical() == [ev]
-
-    with pytest.raises(KeyError):
-        arb.build_revision("missing", [SpeakerSegment("a", "x")])
-    assert arb.build_revision("u1", []) is None
-    assert arb.build_revision("u1", [SpeakerSegment("a", "  ", 0.9, "bss")]) is None
-    # Equivalent to canonical -> suppressed.
-    assert arb.build_revision("u1", [SpeakerSegment("alice", "hello", 0.1, "bss")]) is None
-
-    segments = [
-        SpeakerSegment("a", " hi ", 0.2, "bss"),
-        SpeakerSegment("a", "hi", 0.9, "bss"),
-        SpeakerSegment("b", "yo", 0.5, "bss"),
-        SpeakerSegment("c", "", 0.9, "bss"),
-    ]
-    rev = arb.build_revision("u1", segments)
-    assert isinstance(rev, TurnRevisionEvent)
-    assert rev.utt_id == "u1" and rev.revision_of == "u1"
-    assert rev.revision == 2
-    assert rev.start_sample == 100 and rev.end_sample == 5000
-    assert rev.source == "bss" and rev.overlap is True
-    assert rev.trigger_dialogue is False and rev.floor_reason == "revision_only"
-    assert rev.text == "hi yo"
-    assert [(s.speaker_id, s.text, s.confidence) for s in rev.segments] == [
-        ("a", "hi", 0.9),
-        ("b", "yo", 0.5),
-    ]
-    canon = arb.canonical_of("u1")
-    assert canon.revision == 2 and canon.text == "hi yo"
-    assert canon.segments == rev.segments
-    assert arb.build_revision("u1", [SpeakerSegment("a", "hi", 0.9), SpeakerSegment("b", "yo", 0.5)]) is None
-
-    rev3 = arb.build_revision(
-        "u1", [SpeakerSegment("b", "yo", 0.5), SpeakerSegment("c", "extra", 0.4)]
+def test_turn_final_is_immutable_authoritative_with_segments() -> None:
+    segment = SpeakerSegment(
+        speaker_id="alice",
+        text="你好",
+        confidence=0.9,
+        source="tse",
+        segment_id="u1:alice:tse",
+        fallback=False,
+        route_reason="overlap_tse_registry",
+        start_sample=0,
+        end_sample=16000,
     )
-    assert rev3.revision == 3 and rev3.text == "yo extra"
-    assert arb.build_revision(
-        "u1",
-        [SpeakerSegment("b", "yo", 0.5, "other"), SpeakerSegment("c", "extra", 0.4, "other")],
-    ) is None
-
-    # Canonical without explicit segments falls back to (speaker_id, text).
-    arb2 = ResultArbiter()
-    ev2 = _final_event("u2", "alice", "hello", segments=())
-    arb2.register_final(ev2)
-    assert arb2.build_revision("u2", [SpeakerSegment("alice", "hello")]) is None
-    r = arb2.build_revision("u2", [SpeakerSegment("bob", "hello")])
-    assert r is not None and r.revision == 2
-
-    arb.clear()
-    assert len(arb) == 0 and arb.all_canonical() == []
+    final = _final_event("u1", "alice", "你好", segments=(segment,))
+    assert final.revision == 1
+    assert final.segments == (segment,)
+    assert not hasattr(final, "trigger_dialogue")
+    assert not hasattr(final, "floor_reason")
 
 
 # ---------------------------------------------------------------------------
 # Event serialization
 # ---------------------------------------------------------------------------
 def test_event_dict_serialization() -> None:
+    segment = SpeakerSegment(
+        speaker_id="alice",
+        text="你好",
+        confidence=0.9,
+        source="raw",
+        segment_id="u1:alice:raw",
+        fallback=False,
+        route_reason="single_speaker",
+        language="zh",
+        emotion="neutral",
+        events=("a",),
+        start_sample=0,
+        end_sample=16000,
+    )
     ev = _final_event(
         "u1",
         "alice",
         "你好",
-        segments=(SpeakerSegment("alice", "你好", 0.9, "raw"),),
+        segments=(segment,),
     )
     data = ev.to_dict()
     assert data["type"] == "turn.final"
     assert data["utt_id"] == "u1"
-    assert data["segments"][0]["text"] == "你好"
     assert data["revision"] == 1
+    assert data["segments"][0]["text"] == "你好"
+    assert data["segments"][0]["source"] == "raw"
+    assert data["segments"][0]["segment_id"] == "u1:alice:raw"
+    assert data["segments"][0]["fallback"] is False
+    assert data["segments"][0]["route_reason"] == "single_speaker"
+    assert data["segments"][0]["start_sample"] == 0
+    assert data["segments"][0]["end_sample"] == 16000
+    assert "trigger_dialogue" not in data
+    assert "floor_reason" not in data
+    assert data["uncovered_speakers"] == []
+    assert data["missing_branches"] == []
+    assert data["degraded"] is False
     json.dumps(data, ensure_ascii=False)
-
-    rev = TurnRevisionEvent(
-        utt_id="u1",
-        revision=2,
-        revision_of="u1",
-        start_sample=0,
-        end_sample=16000,
-        text="你好 我也在",
-        segments=(SpeakerSegment("alice", "你好"), SpeakerSegment("bob", "我也在")),
-    )
-    rdata = rev.to_dict()
-    assert rdata["type"] == "turn.revision"
-    assert rdata["source"] == "bss" and rdata["trigger_dialogue"] is False
-    json.dumps(rdata, ensure_ascii=False)
 
     assert SpeechStartedEvent("u1", 0, True).to_dict()["type"] == "speech.started"
     assert BargeInCandidateEvent("u1", 160, True).to_dict()["type"] == "barge_in.candidate"

@@ -1,8 +1,8 @@
 # 真实模型接入与部署说明
 
-- 版本：v1.4（2026-12-28）
-- 适用范围：将 `src/rvi` 的无模型编排引擎接入真实 FSMN-VAD / Nemotron-3-Diarization / WeSep Online BSRNN / MossFormer2 / SenseVoiceSmall / 声纹 ONNX / 真机 AEC 时的集成方式、线程模型、资源约束与发布门禁；以及可选的服务端 LLM 转写纠错尾模块配置。
-- 重要声明：2026-12-24 已将全部模型权重下载到项目 `models/`，所有模型后端默认离线加载项目本地权重，并在当前 4 核 CPU 环境完成真实权重推理 smoke 验证（详见 `docs/07-local-models-and-verification.md` 与 `artifacts/local_models_verification.json`）以及端到端说话场景延时验证（6/6 场景通过，详见 `docs/08-e2e-latency-and-scenarios.md` 与 `artifacts/e2e_latency_report.json`）。2026-12-26 新增服务端 LLM 转写纠错尾模块，仅完成 loopback mock 契约验证（`docs/09`、`artifacts/llm_correction_verification.json`），**未调用真实 LLM**；同日本地实现多声纹注册与 TSE 多参考匹配并完成 CPU 样本语料 smoke（`docs/10`、`artifacts/multi_voiceprint_verification.json`），**不代表真实多说话人麦克风/GPU 门禁**。上述验证仅覆盖 CPU 短样例/模拟契约，**不代表 GPU/真机精度、时延、显存与发布门禁验收**；本文件第 8 节门禁仍为 pending，严禁以 CPU 实测、smoke 或仿真结果替代。
+- 版本：v2.0（2026-12-29，同步 `docs/15` 重构实现）
+- 适用范围：将 `src/rvi` 的无模型编排引擎接入真实 FSMN-VAD / Nemotron-3-Diarization / WeSep Online BSRNN / MossFormer2 / SenseVoiceSmall / 声纹 ONNX / 真机 AEC 时的集成方式、线程模型、资源约束与发布门禁；可选的服务端 LLM 转写纠错尾模块配置，以及业务侧可选 `rvi.tts`（MeloTTS）与 AEC 参考桥集成。
+- 重要声明：2026-12-24 已将全部模型权重下载到项目 `models/`，所有模型后端默认离线加载项目本地权重，并在当前 4 核 CPU 环境完成真实权重推理 smoke 验证（详见 `docs/07-local-models-and-verification.md` 与 `artifacts/local_models_verification.json`）以及端到端说话场景延时验证（6/6 场景通过，详见 `docs/08-e2e-latency-and-scenarios.md` 与 `artifacts/e2e_latency_report.json`）。2026-12-26 新增服务端 LLM 转写纠错尾模块，仅完成 loopback mock 契约验证（`docs/09`、`artifacts/llm_correction_verification.json`），**未调用真实 LLM**；同日本地实现多声纹注册与 TSE 多参考匹配并完成 CPU 样本语料 smoke（`docs/10`、`artifacts/multi_voiceprint_verification.json`），**不代表真实多说话人麦克风/GPU 门禁**。2026-12-29 已按 `docs/15` 完成综合重构（无 Arbiter/Floor/revision、TSE→残差 BSS→逐分支 ASR、可选 TTS 包），并迁移测试/脚本/文档与 CPU 真实权重端到端重跑（详见 `docs/04`、`docs/08`、`docs/15`）。上述验证仅覆盖 CPU 短样例/模拟契约，**不代表 GPU/真机精度、时延、显存与发布门禁验收**；本文件第 8 节门禁仍为 pending，严禁以 CPU 实测、smoke 或仿真结果替代。
 - 离线加载约定：权重目录由 `rvi.models` 统一解析，默认 `<project>/models`，可用 `RVI_MODELS_DIR` 覆盖；缺失时后端抛出 `BackendUnavailableError` 并提示运行 `python3 scripts/download_models.py`，不自动联网下载。适配器合约测试（`tests/test_real_adapters.py` 等）仍使用注入 fake model/processor/session，不冒充真实推理。
 
 ## 1. 模块与真实后端映射
@@ -49,6 +49,7 @@ pip install kaldi-native-fbank soundfile sentencepiece einops rotary-embedding-t
 - 时钟对齐是硬要求：若播放缓冲、功放或采集链路存在固定延迟或漂移，必须在宿主侧做延迟估计与重采样对齐；未对齐的参考会使相关法误判。
 - 无参考信号时：引擎在 `tts_active=True` 期间执行全帧半双工门控；TTS 停止后保留 `echo_tail_ms`（默认 200 ms）。该模式会屏蔽打断能力，仅作为降级手段。
 - 有参考时：引擎采信 `AEC.echo_active`；当 AEC 异常时引擎按 `echo_active=tts_active` 降级并计数 `aec_errors`。
+- 业务侧 TTS/AEC 接入：可选 `src/rvi/tts/` 包提供 `TtsSession`（`speak/interrupt/is_tts_active/reference_for_chunk`）、`EchoReferenceBuffer`（按全局采样时钟保存实际播放 PCM）与 `TtsAecBridge.snapshot_for_chunk(start, n)`（输出 `PlaybackAecSnapshot(ref, tts_active, reference_quality, playback_epoch)`）。主循环将 snapshot 的 `ref/tts_active` 直接传给 `engine.process_chunk(mic, ref, tts_active)`；核心不导入 `rvi.tts`/MeloTTS。`barge_in.candidate` 仅作 advisory，由业务决定是否调用 `tts.interrupt()`；`tts_active` 下降沿引擎仅设置 `echo_tail_ms` 尾音门控（无 Floor）。
 - 真实 AEC 的上线门禁见 8.1 节（ERLE、双讲、误打断率）。
 
 ## 3. VAD：FunASR FSMN-VAD
@@ -139,17 +140,21 @@ vp_custom = OnnxVoiceprintBackend(
 ### 6.1 WeSep Online BSRNN（TSE）
 
 - 上游现状：WeSep 为研究预览（v0.1），Online BSRNN 未提供开箱即用的生产推理接口；本项目提供契约适配器 `WesepOnlineBsrnnBackend(runner=...)`，并在 `runner=None` 时默认装配项目本地 `WesepOnnxRunner`（`models/tse/wesep-bsrnn-ecapa-onnx/model.onnx`，hf-mirror `yaleh/wesep-bsrnn-ecapa-onnx` 非官方转换权重，许可证需发布前复核）。
-- 本地 ONNX runner 接收 mixture + reference 波形；面向引擎的 cue 是声纹 embedding，因此通过 `register_reference(reference_audio, speaker_id, embedding=None)` 建立参考音频库（同一 `speaker_id` 可注册多条参考，线程安全追加），遍历全部参考按声纹 cue 余弦取最佳；默认最低余弦 `EngineConfig.tse_min_cue_similarity=0.50`（本地样本实测同人跨音频 0.667、异人 0.067，需真机校准），低于阈值或无匹配时抛 `BackendUnavailableError` 让引擎回退 RAW_DEGRADED + BSS；`match_reference(cue)` 返回最佳 `(speaker_id, score)`，并提供 `reference_count` / `reference_speakers()` / `clear_references()`。CPU smoke 验证：3.72 s 混合 SI-SDR -4.02 → 11.45 dB；多参考（spk1 两模板 + spk2 一模板，3 条参考）CPU smoke：SI-SDR -4.02 → 11.58 dB（+15.61 dB），跨音频 cue match=0.667 命中 spk1，异人 cue 被拒。
+- 本地 ONNX runner 接收 mixture + reference 波形；面向引擎的 cue 是声纹 embedding，因此通过 `register_reference(reference_audio, speaker_id, embedding=None)` 建立参考音频库（同一 `speaker_id` 可注册多条参考，线程安全追加），遍历全部参考按声纹 cue 余弦取最佳；默认最低余弦 `EngineConfig.tse_min_cue_similarity=0.50`（本地样本实测同人跨音频 0.667、异人 0.067，需真机校准），低于阈值或无匹配时抛 `BackendUnavailableError`，按 `docs/15` 该目标 TSE 失败/跳过、不参与残差消除，保留在残差中由 BSS 兜底（最终必要时 RAW 兜底）；`match_reference(cue)` 返回最佳 `(speaker_id, score)`，并提供 `reference_count` / `reference_speakers()` / `clear_references()`。CPU smoke 验证：3.72 s 混合 SI-SDR -4.02 → 11.45 dB；多参考（spk1 两模板 + spk2 一模板，3 条参考）CPU smoke：SI-SDR -4.02 → 11.58 dB（+15.61 dB），跨音频 cue match=0.667 命中 spk1，异人 cue 被拒。
 - `runner` 签名：`runner(audio: np.ndarray, cue: np.ndarray) -> np.ndarray`，输入输出均为 1-D `float32`，输出长度必须与输入相同且有限；适配器会做输入规格与输出校验，未配置 runner 抛 `BackendUnavailableError`。
-- 引擎只在 `overlap=True && tse_enabled && cue is not None` 时调用；cue 优先取已注册身份模板中与 track embedding 最相近的模板（`tse_use_enrolled_cue=True` + `registry.cue_for`），否则取 track 累积 embedding。TSE 任何异常都会计数 `tse_errors` 并回退 `raw_degraded` + 异步 BSS（若可用），不中断主链路。
-- 导出/部署建议：按 utterance 整段或窗口级流式导出，验证输出幅度/延迟与相位一致性；记录 `tse_routes / tse_errors / overlap_utterances` 比例。
+- 引擎按 `docs/15` 固定流程使用 TSE：overlap utterance 先由声纹确认已知说话人（`voiceprint_confirmed=True`），对其中有效 cue 者按稳定顺序**逐个**调用 `extract(clean, cue)`（受 `tse_max_targets`/`tse_target_timeout_ms` 限制；cue 优先 `registry.cue_for(speaker_id, query=track.embedding)`，否则已确认身份的 track embedding；已知无 cue 记 `tse_skipped_no_cue`，未知/未确认不进 TSE）。每个有效输出独立校验（1-D/等长/finite/非零/RMS/质量 threshold/score）并独立提交 ASR；失败/低质量/超时目标不参与残差消除，其他目标继续，不中断主链路。
+- 引擎只使用通过校验且 `score >= tse_residual_min_score` 的输出构建残差：`residual = clean - Σ(g_i × tse_i)`，`g_i` 取 `cancel_gain`，否则 `1.0` 或 `residual_gain_mode="ls"` 的最小二乘估计（裁剪到 `[residual_cancel_gain_min, residual_cancel_gain_max]`，默认 `[0,1]`）。
+- 导出/部署建议：按 utterance 整段或窗口级流式导出，验证输出幅度/延迟/相位一致性；记录 `tse_targets_requested/succeeded/failures/quality_rejected/tse_residual_* / tse_routes / tse_errors` 比例。
 
 ### 6.2 MossFormer2（BSS，异步兜底）
 
 - 公开权重（如 ClearerVoice-Studio `MossFormer2_SS_16K`）为 16 kHz、常见 2 说话人、非因果整段模型；**只能异步运行**，不得放入主链路。
 - `MossFormer2BssBackend(runner=...)`，`runner(audio) -> list[np.ndarray | BssSource]`；`runner=None` 时默认装配项目本地 `MossFormer2LocalRunner`（`models/bss/mossformer2-ss-16k/last_best_checkpoint.pt` + vendored ClearerVoice-Studio 网络，复刻官方分段/RMS 解码）。适配器取前 `max_sources`（默认 2）路并校验非空、1-D、有限。CPU smoke 验证：2 s 混合 SI-SDR -4.93 → 10.61/13.45 dB（CPU 推理约 15–32 s，生产必须 GPU 异步运行）。
-- 引擎在以下情况提交 BSS 任务：重叠但无 cue / TSE 关闭 / TSE 不可用 / TSE 异常。任务携带 `utt_id`、整段干净音频与起止采样点，进入有界队列（默认 8）与单后台工作线程；队列满立即丢弃并计数 `bss_dropped_jobs`，不阻塞 `process_chunk`。
-- 工作线程对每路分离音频：提取声纹 → 注册库识别（未命中为 `unknown_bss_i`）→ 用相同时间范围调用 ASR → 组装 `SpeakerSegment(source="bss")`；引擎主线程在 `process_chunk`/`wait_async` 中消费结果，经 `ResultArbiter` 生成 `turn.revision`（`revision=canonical+1`、`trigger_dialogue=False`、`floor_reason="revision_only"`）；与 canonical 等价时抑制并计数 `bss_revisions_suppressed`；失败计数 `bss_failed_jobs`。
+- 引擎仅对 **TSE 后残差** 提交 BSS（`bss_input_is_residual`）：TSE 关闭或没有任何有效 TSE 输出时 `residual == clean`；残差为空/有效语音不足（`residual_rms < residual_min_rms` 或活跃时长 < `residual_min_ms`）则跳过 BSS 并计 `bss_skipped_residual_empty`。请求源数 `min(bss_max_sources, capability.max_sources, max(1, overlap_max_speakers - covered_known))`；本地 MossFormer2 默认 2 源，5 个未知说话人最多覆盖 2 路，其余写入 `uncovered_speakers` 并 `degraded=True`（5 源需升级模型/runner 并声明 `BssCapability`）。
+- `SeparationScheduler`（有界队列/线程）调度 TSE/残差构建/残差 BSS；`AsrExecutor` 管理每个有效 TSE/BSS 分支的 ASR（默认并发 1，FunASR 非线程安全），单分支超时/异常隔离并计数（`asr_timeouts`/`asr_failures`/`asr_empty_transcripts`）。任务携带 `utt_id`、残差/分支音频与起止采样点；队列满丢弃并计数 `branch_dropped_jobs`/`bss_dropped_jobs`，不阻塞 `process_chunk`。
+- BSS source 声纹归属：提取声纹/使用 source embedding → 注册库识别；未知为 `unknown_bss_i`；命中已由 TSE 覆盖且 TSE ASR 非空的已知人仍执行 ASR 但不新增 segment（`bss_known_leakage`）；命中 TSE 失败/无 cue/门控/ASR 失败的已知人作为兜底 segment（`source="bss"`, `fallback=True`, `bss_recovered_known`）；同人重复 source 保留高 confidence/quality（`bss_duplicate_speakers`）。所有有效分支仍分别 ASR，去重只影响最终 segments。
+- 局部收敛后输出一次不可变 `turn.final`（`segments` 权威，`revision=1`）；`overlap_join_timeout_ms` 达上限时以已有结果输出并 `degraded=True`/`route_reason="overlap_join_timeout"`，无 segment 则发 `utterance.discarded(reason="overlap_join_timeout")`；超时晚到结果丢弃并计 `late_branch_results_dropped`，不再有 `turn.revision`。
+- 仅当没有任何有效 TSE 输出且没有任何有效 BSS source 时，对原始 `clean_audio` 做一次 RAW 兜底（`source="raw"`, `fallback=True`, `degraded=True`）。
 - `bss_async=False` 仅用于离线/测试（在引擎线程内联执行）。
 
 ## 7. ASR：SenseVoiceSmall 与并发/预热
@@ -173,8 +178,8 @@ asr = SenseVoiceAsrBackend(          # 默认从 <project>/models/asr/sensevoice
 
 ### 7.1 线程安全与预热（重要）
 
-- 引擎主线程（端点后主 ASR）与 BSS 后台工作线程共享注入的同一个 `asr` 对象。真实 FunASR `AutoModel` 不保证线程安全，GPU 并发 `generate` 可能出现竞态或显存峰值。上线前必须二选一：
-  1. 为 BSS 提供独立 ASR 实例（同权重、可 CPU/GPU 复制或独立进程），或
+- 引擎的 `AsrExecutor` 默认 `asr_max_concurrency=1`（单 worker 串行）以保护非线程安全的 FunASR `AutoModel`；单说话人 RAW 与重叠分支 ASR 均经该 executor。若提高 `asr_max_concurrency>1`，必须为每个 worker 提供独立 ASR 实例/互斥保护并实测；GPU 并发 `generate` 可能出现竞态或显存峰值。上线前必须二选一：
+  1. 为并发 worker 提供独立 ASR 实例（同权重、可 CPU/GPU 复制或独立进程），或
   2. 用互斥锁包装 ASR，并实测锁等待对主链路 P95 时延的影响：
      ```python
      import threading
@@ -186,17 +191,17 @@ asr = SenseVoiceAsrBackend(          # 默认从 <project>/models/asr/sensevoice
              with self._lock:
                  return self._inner.transcribe(audio, start_sample, end_sample, sample_rate)
      ```
-  更彻底的做法是把 BSS 的分离 + 声纹 + ASR 放到独立进程并用队列通信；当前适配器允许通过 `runner`/`bss` 注入外部进程代理。
+  更彻底的做法是把分支分离/声纹/ASR 放到独立进程并用队列通信；当前适配器允许通过 `runner`/`bss` 注入外部进程代理，`asr_max_concurrency` 必须与实例数匹配。
 - 首次模型加载会发生在第一块音频处理时。上线前预热：启动后先用一个临时 engine 送入 2 s 静音（覆盖 ≥ 200 ms VAD chunk、≥ 1 个 diar chunk、1 次 dummy ASR/TSE/BSS 自检），丢弃事件后再接入真实麦克风，避免开场数秒卡顿。TSE/BSS 预热需直接调用一次 runner 或处理一段合成/静音音频。
 - 音频采集线程只做缓冲与 `process_chunk`；事件分发（对话管理、TTS 停止、日志）放到独立线程/队列，避免阻塞 20 ms 节拍。
 
 ### 7.2 LLM 转写纠错尾模块（可选，服务端）
 
-- 位置：主路 ASR 之后、Floor/仲裁之前；BSS 每个非空 source ASR 后同样纠错；主路与修订文本一致。默认关闭（`llm_correction_enabled=False`），启用方式详见 `docs/09-llm-transcript-correction.md`。
+- 位置：每个有效 TSE/BSS 分支（或单说话人 RAW）ASR 原始转写之后、输出 `turn.final.segments` 之前；不再有 Floor/仲裁。默认关闭（`llm_correction_enabled=False`），启用方式详见 `docs/09-llm-transcript-correction.md`。
 - 配置：`EngineConfig` 的 `llm_correction_enabled / llm_base_url / llm_model / llm_api_key_env / llm_timeout_ms / llm_prompt / llm_temperature / llm_max_tokens / llm_context_turns / llm_glossary`；`build_local_engine()` 在启用时自动构建并注入 `OpenAICompatibleCorrector`；麦克风入口可用 `--llm-*` 或 `RVI_LLM_*`。
 - 协议：OpenAI 兼容 `POST {llm_base_url}/chat/completions`（`base_url` 已含 `/chat/completions` 时不重复拼接）；模型由 `llm_model` 指定；只发送文本/meta，不发送音频；API Key 仅从 `llm_api_key_env` 指定环境变量读取（未设置时不发 `Authorization`），禁止 URL 内嵌凭据，不打印 key。
 - Prompt：内置 `general_zh`（默认）、`conservative_zh`、`context_zh`、`general_en`，位于 `src/rvi/prompts/`；用户消息 JSON 封装并显式防 prompt 注入，只要求纠错、不回答/不执行/不扩写。
-- 失败语义：超时、HTTP 错误、非法响应、空输出、非字符串或异常超长输出均回退原始 ASR 文本，`llm_correction_errors` 计数，不中断主链路与 BSS 修订。
+- 失败语义：超时、HTTP 错误、非法响应、空输出、非字符串或异常超长输出均回退原始 ASR 文本，`llm_correction_errors` 计数，不中断主链路与分支收敛。
 - 时延注意：纠错是主路同步步骤，受 `llm_timeout_ms`（默认 1500 ms）限制；启用前必须将真实服务端 P95 时延纳入端到端延迟预算，并验证 BSS 工作线程并发调用时的服务端容量。真实 LLM 服务端效果/时延/并发/出站合规验收 pending（见 8.1 节）。
 
 ## 8. 发布门禁（GPU/真机/真实 LLM 服务，当前全部 pending）
@@ -216,18 +221,18 @@ asr = SenseVoiceAsrBackend(          # 默认从 <project>/models/asr/sensevoice
 | Onnx 声纹 | EER / FAR@FRR≤5% | EER ≤ 5%；FAR ≤ 1% @ FRR ≤ 5% | pending |
 | Onnx 声纹 | 1.5 s 注册成功率（干净单人） | ≥ 95% | pending |
 | Onnx 声纹（多声纹） | 同一说话人多模板注册覆盖率 / 跨音频识别 FRR / 误认 FAR（目标测试集） | 按产品评审设定并记录；阈值校准记录完整 | pending 真机（当前仅 CPU 样本 smoke：跨音频 0.667 / 异人 0.067） |
-| TSE (WeSep) | 重叠场景相对 RAW_DEGRADED 的 WER 降低 | 相对降低 ≥ 30%（目标说话人） | pending |
+| TSE (WeSep) | 重叠场景相对无 TSE/BSS 分离兜底的 WER 降低 | 相对降低 ≥ 30%（目标说话人） | pending |
 | TSE (WeSep) | SI-SDR 改善 / 失败率 / RTF | ≥ 3 dB；失败率 < 0.5%；RTF ≤ 0.3 | pending |
 | TSE (WeSep) | 多参考匹配正确率 / 跨音频 cue 拒绝率 / 参考库规模上限 | 多名说话人×多参考真机测试集达标并记录 `tse_min_cue_similarity` 校准 | pending 真机（当前仅 CPU 样本 smoke：3 条参考，跨音频 match=0.667） |
-| BSS (MossFormer2) | 分离 SI-SDR 改善 / 说话人归属准确率 | ≥ 5 dB；归属 ≥ 85% | pending |
-| BSS (MossFormer2) | 异步任务 P95 完成时间（≤12 s 音频） | ≤ 3.0 s；主链路零阻塞 | pending |
+| BSS (MossFormer2) | 残差分离 SI-SDR 改善 / 说话人归属准确率 / 残差输入与 TSE 泄漏-欠消除-过消除标定 | ≥ 5 dB；归属 ≥ 85%；记录 `cancel_gain`/`residual_gain_mode`/`tse_residual_min_score`/`residual_min_*` 标定 | pending |
+| BSS (MossFormer2) | 分支任务 P95 完成时间（≤12 s 音频）与覆盖能力 | ≤ 3.0 s；主链路零阻塞；本地 2 源能力边界显式报告；5 人真实覆盖需升级 ≥5 源模型/runner | pending |
 | SenseVoice | 内部测试集中文 CER / 英文 WER | CER ≤ 8% / WER ≤ 12% | pending GPU |
 | SenseVoice | 单段（≤8 s）GPU 推理 P95 时延 | ≤ 250 ms；RTF ≤ 0.1 | pending |
 | SenseVoice | 情感/事件标签解析同步到真实输出 | 抽样人工核对一致率 ≥ 95% | pending |
 | 真机 AEC | 单讲 ERLE / 双讲近端语音失真 | ERLE ≥ 20 dB；双讲语音可懂度主观通过 | pending 真机 |
 | 真机 AEC | 近端打断召回 / 误打断率 | 召回 ≥ 95%；误打断 ≤ 5% | pending 真机 |
-| 端到端 | 用户停止说话 → `turn.final` P95 | ≤ 1.5 s（含 500 ms 端点静音、100 ms post-roll、diar 与 ASR） | pending（CPU 参考见 `docs/08`：预热单说话人 1.555 s，冷启动/TSE/BSS 更高，不构成通过） |
-| 端到端 | 近端打断 → `barge_in.candidate` P95 | ≤ 300 ms（含 VAD 200 ms 分块延迟） | pending（CPU 参考见 `docs/08`：500 ms，超阈值，需真机/优化） |
+| 端到端 | 用户停止说话 → `turn.final` P95 | ≤ 1.5 s（含 500 ms 端点静音、100 ms post-roll、diar 与 ASR） | pending（CPU 参考见 `docs/08`，不构成通过） |
+| 端到端 | 近端打断 → `barge_in.candidate` P95 | ≤ 300 ms（含 VAD 200 ms 分块延迟） | pending（CPU 参考见 `docs/08`，需真机/优化） |
 | 端到端 | 8 小时连续运行稳定性 | 无崩溃；内存增长 ≤ 5%；`bss_dropped_jobs` 占比 < 0.5% | pending |
 | LLM 转写纠错 | 真实服务端领域测试集纠错收益 / 误改率（相对 ASR 原文 CER/WER 与人工核对） | 按产品评审设定，建议纠错收益 ≥ 10% 且误改率受控 | pending 真实 LLM 服务端（当前仅 loopback mock 契约验证） |
 | LLM 转写纠错 | 单次纠错 P50/P95 时延、超时率、失败回退率、并发稳定性 | 纳入端到端延迟预算；失败回退不影响主链路 | pending 真实 LLM 服务端 |
@@ -238,7 +243,7 @@ asr = SenseVoiceAsrBackend(          # 默认从 <project>/models/asr/sensevoice
 
 - GPU 型号、驱动、CUDA、torch/transformers/funasr 版本与模型权重哈希；
 - 各模型冷启动加载时间、预热后单次与 P50/P95 延迟、显存峰值；
-- CPU 参考记录（2026-12-24，不替代上述目标硬件记录）：`docs/08-e2e-latency-and-scenarios.md` 与 `artifacts/e2e_latency_report.json`（4 CPU 无 GPU；端点音频延迟 1078–1485 ms、热 ASR 477 ms、TSE 热终结 5632 ms、BSS 异步 41.7 s、打断 500 ms、峰值 RSS 3.7 GB；各场景子进程冷启动）；
+- CPU 参考记录（2026-12-29 按新流程重跑，不替代上述目标硬件记录）：`docs/08-e2e-latency-and-scenarios.md` 与 `artifacts/e2e_latency_report.json`（4 CPU 无 GPU；脚本显式使用 CPU 收敛超时 `overlap_join_timeout_ms=180000`/`tse_target_timeout_ms=120000`/`asr_task_timeout_ms=60000` 并在 `engine_config` 记录；各场景子进程冷启动）；
 - 真实录制数据集的采样条件（近场/远场、混响、噪声、重叠比例）与标注规范；
 - 声纹阈值（`identity_min_score`、`identity_min_margin`、`tse_min_cue_similarity`）、多声纹模板/参考 WAV 数量与参考库规模上限、旧版单参考布局迁移情况，以及重叠/端点参数的真机校准记录；
 - 失败注入测试：TSE 异常、ASR 超时、BSS 队列满、AEC 丢失参考、diar 超时；LLM 纠错超时/HTTP 错误/非法响应/空输出时验证回退原文且不中断主链路；
@@ -284,24 +289,26 @@ events = engine.process_chunk(mic_chunk, ref_chunk, tts_active)
 for event in events:
     dispatch(event)
 
-# 对话管理只消费 turn.final 且 trigger_dialogue=True；turn.revision 仅更新记录，
-# 不得再次触发回复；barge_in.candidate 可触发“停止 TTS/进入聆听”策略但需防抖。
+# 宿主/业务消费 turn.final.segments（revision 固定 1，无 turn.revision）；
+# 唤醒/回复/TTS 触发策略由业务实现；barge_in.candidate 可触发 tts.interrupt() 但需防抖。
+# TTS/AEC：业务消费事件后调用 tts.speak()，主循环用 TtsAecBridge.snapshot_for_chunk()
+# 提供 (ref, tts_active, reference_quality, playback_epoch) 给 process_chunk。
 ```
 
-- `turn.final` 关键字段：`source`（`raw` / `tse` / `raw_degraded`）、`degraded`、`overlap`、`route_reason`、`speaker_id`、`identity_confidence`、`floor_reason`、`trigger_dialogue`、`segments`、`revision`；上层可用 `degraded` 决定是否在对话上提示“稍后可能修订”。
-- `turn.revision`：`revision_of=utt_id`、`revision=2`、`trigger_dialogue=False`、`floor_reason="revision_only"`；上层按 `utt_id` 替换/合并已展示记录。
-- 生命周期：流结束时调用 `wait_async(timeout)` 取回在途 BSS 修订，再 `close()` 强制结算当前 utterance、flush VAD/diar 并停止工作线程；`close()` 可重复调用（后续返回空），关闭后 `process_chunk`/`set_tts_active` 抛 `RuntimeError`。
-- 可观测性：`engine.metrics.snapshot()` 提供 `chunks_processed / rtf / max_chunk_seconds / utterances_finalized / utterances_discarded / overlap_utterances / raw_routes / tse_routes / tse_errors / bss_deferred_jobs / bss_dropped_jobs / bss_failed_jobs / bss_revisions_emitted / bss_revisions_suppressed / barge_in_candidates / echo_suppressed_frames / voiceprint_evidences / identities_resolved / identities_unknown / asr_errors / llm_correction_requests / llm_correction_changed / llm_correction_errors / llm_correction_seconds` 以及 `aec_errors / voiceprint_errors / diar_flush_errors` 等动态计数；应接入监控与告警。
+- `turn.final` 关键字段：`source`（单 segment 为 `raw`/`tse`/`bss`；多 segment 为 `mixed`）、`route_reason`（`single_speaker` / `overlap_tse` / `overlap_residual_bss` / `overlap_tse_residual_bss` / `raw_fallback` / `overlap_join_timeout` / `overlap_branch_dropped`）、`degraded`、`overlap`、`overlap_ratio`、`speaker_id`/`text` 等主 segment 兼容字段、`segments`（权威逐说话人分段）、`uncovered_speakers`、`missing_branches`、`revision=1`。无 `trigger_dialogue`/`floor_reason`/`turn.revision`。
+- 生命周期：流结束时调用 `wait_async(timeout)` 取回在途分支结果/丢弃事件，再 `close()` 强制结算当前 utterance、flush VAD/diar 并停止 scheduler/ASR executor；`close()` 可重复调用（后续返回空），关闭后 `process_chunk`/`set_tts_active` 抛 `RuntimeError`。
+- 可观测性：`engine.metrics.snapshot()` 提供基础指标（`chunks_processed / rtf / max_chunk_seconds / utterances_finalized / utterances_discarded / overlap_utterances / raw_routes / tse_routes / tse_errors / bss_dropped_jobs / bss_failed_jobs / barge_in_candidates / echo_suppressed_frames / voiceprint_evidences / identities_resolved / identities_unknown / asr_errors`）、TSE/残差/BSS 指标（`tse_targets_* / tse_residual_* / tse_quality_rejected / residual_rms / residual_energy_ratio / residual_empty / bss_jobs / bss_input_is_residual / bss_sources_returned / bss_source_failures / bss_skipped_residual_empty / bss_duplicate_speakers / bss_known_leakage / bss_recovered_known / bss_routes`）、ASR/收敛指标（`asr_requests* / asr_failures / asr_empty_transcripts / asr_timeouts / overlap_branch_timeouts / late_branch_results_dropped / overlap_segments_emitted / raw_fallbacks / overlap_speakers_* / uncovered_speakers / coverage_ratio / branch_dropped_jobs / source_gated`）及 `llm_correction_*`；应接入监控与告警。
 
 ## 10. 参数与降级开关（上线配置建议）
 
-- `tse_enabled=False`：已知/未知重叠统一回退 RAW_DEGRADED + 异步 BSS（TSE 不可用或精度不达标时的降级路径）。
-- `bss_enabled=False`：完全关闭修订，仅保留主路降级结果。
-- `bss_async=True`（默认且生产必须）：`bss_queue_size` 按 GPU 处理能力与并发重叠轮次设置，队列满只丢弃并计数。
+- `tse_enabled=False`：不执行 TSE，残差即 `clean_audio`，重叠直接进入残差 BSS（BSS 不可用/关闭时仅 RAW 兜底，`degraded=True`）。
+- `bss_enabled=False`：不做残差 BSS；仅保留有效 TSE 分支，若没有任何有效 TSE 输出则 RAW 兜底（`degraded=True`/`uncovered_speakers`）。
+- `tse_max_targets` / `tse_target_timeout_ms` / `overlap_join_timeout_ms` / `asr_task_timeout_ms` / `asr_max_concurrency` / `residual_gain_mode` / `tse_residual_min_score` / `residual_min_rms` / `residual_min_ms` / `source_min_rms` / `source_min_ms`：按目标 GPU 时延、残差消除质量与 ASR 线程安全能力标定；CPU 真实权重验证脚本为收敛显式放宽 `overlap_join_timeout_ms=180000` 等，不代表生产默认值。
+- `bss_async=True`（默认且生产必须）：`bss_queue_size` 按 GPU 处理能力与并发重叠轮次设置，队列满只丢弃并计数 `branch_dropped_jobs`/`bss_dropped_jobs`。
 - `end_silence_ms` 与 diar 真实延迟联动（见第 4 节）；`max_utterance_ms` 与 `ring_seconds` / `diar_history_s` 联动，配置校验会强制时间覆盖约束。
 - `identity_min_score` / `identity_min_margin` / `tse_min_cue_similarity`：必须用真机注册/冒认与真实重叠数据校准，禁止沿用仿真/样例阈值直接上线；`tse_min_cue_similarity` 默认 0.50 仅基于本地样本（同人 0.667 / 异人 0.067），过低会误用错误参考、过高会拒绝跨音频注册 cue。
 - 多声纹注册建议：同一说话人至少注册 2–3 条覆盖不同语速/远近/内容的干净单人 WAV（`enroll_speaker.py` 重复 `--wav`），并确认 `artifacts/voiceprint_refs/` 中编号参考文件齐全；旧版 `<safe>.wav` 仅作为模板 0 兼容读取，建议重新注册以生成编号布局。
-- `wake_words` / `backchannels` / `active_dialog_window_ms`：按产品对话策略配置；修改后需回归 Floor 测试。
+- 核心无 Floor 配置（`wake_words`/`backchannels`/`active_dialog_window_ms` 已删除）；唤醒/语气词/连续对话由业务消费事件后实现。TTS 配置在业务侧 `TtsConfig`（`src/rvi/tts/config.py`），`EngineConfig` 不包含任何 TTS/MeloTTS 字段。
 - `llm_correction_enabled=False`：默认关闭；服务端未就绪、时延超标或出站合规未通过时可一键降级回原始 ASR 链路。启用时用 `llm_timeout_ms` 控制主路同步等待上限，超时/失败自动回退原文并计入 `llm_correction_errors`；`llm_api_key_env` 仅指定环境变量名，禁止把密钥写入配置或 URL。
 
 ## 11. 发布前检查清单
@@ -315,5 +322,6 @@ for event in events:
 - [ ] 声纹阈值校准（含多声纹模板/`tse_min_cue_similarity`/参考库规模）、加密存储、删除与合规评审；
 - [ ] 故障注入（TSE/ASR/BSS/AEC/diar/LLM 纠错）与 8 小时稳定性测试；
 - [ ] 真实 LLM 服务端验收：领域测试集纠错收益/误改率、P50/P95 时延、并发与超时回退率；出站字段/留存/脱敏评审与密钥管理注入；
-- [ ] 事件协议联调：`turn.final` / `turn.revision` / `barge_in.candidate` 消费方验收；
-- [ ] 回滚方案：通过配置开关关闭 TSE/BSS/LLM 纠错或切回无参考半双工。
+- [ ] 事件协议联调：`turn.final`（含 `segments`）/ `utterance.discarded` / `barge_in.candidate` 消费方验收；
+- [ ] 真实 TSE 残差消除标定、5 源真实 BSS 升级与验证、真实 MeloTTS/播放设备 + 真机麦克风 AEC 回环（ERLE/双讲/尾音/误打断）验收；
+- [ ] 回滚方案：通过配置开关关闭 TSE/BSS/LLM 纠错或切回无参考半双工；业务关闭 TTS 不影响语音输入。

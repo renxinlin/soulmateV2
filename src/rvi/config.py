@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Tuple
 from urllib.parse import urlparse
 
@@ -49,6 +49,23 @@ class EngineConfig:
     bss_queue_size: int = 8
     bss_max_sources: int = 2
 
+    # Overlap orchestration (known-speaker TSE -> residual BSS -> per-branch ASR)
+    tse_max_targets: int = 8
+    tse_target_timeout_ms: int = 30000
+    overlap_join_timeout_ms: int = 30000
+    overlap_max_speakers: int = 8
+    speaker_min_active_ms: int = 100
+    source_min_rms: float = 1e-4
+    source_min_ms: int = 50
+    tse_residual_min_score: float = 0.5
+    residual_gain_mode: str = "unit"
+    residual_cancel_gain_min: float = 0.0
+    residual_cancel_gain_max: float = 1.0
+    residual_min_rms: float = 1e-3
+    residual_min_ms: int = 100
+    asr_max_concurrency: int = 1
+    asr_task_timeout_ms: int = 30000
+
     # Voiceprint evidence / identity
     voiceprint_evidence_ms: int = 600
     voiceprint_min_enroll_ms: int = 1500
@@ -63,25 +80,6 @@ class EngineConfig:
 
     # Buffers
     ring_seconds: int = 30
-
-    # Floor / turn-taking
-    wake_words: Tuple[str, ...] = ("小伴",)
-    backchannels: Tuple[str, ...] = (
-        "嗯",
-        "嗯嗯",
-        "哦",
-        "啊",
-        "对",
-        "是的",
-        "好的",
-        "好",
-        "行",
-        "哈哈",
-        "ok",
-        "okay",
-    )
-    active_dialog_window_ms: int = 20000
-    require_wake_word_for_new_speaker: bool = True
 
     # LLM transcript correction tail (server-side OpenAI-compatible endpoint)
     llm_correction_enabled: bool = False
@@ -145,6 +143,43 @@ class EngineConfig:
             raise ValueError("echo_tail_ms must be non-negative")
         if self.bss_queue_size < 1 or self.bss_max_sources < 1:
             raise ValueError("bss_queue_size and bss_max_sources must be positive")
+        if self.tse_max_targets < 1:
+            raise ValueError("tse_max_targets must be positive")
+        if (
+            self.tse_target_timeout_ms <= 0
+            or self.overlap_join_timeout_ms <= 0
+            or self.asr_task_timeout_ms <= 0
+        ):
+            raise ValueError(
+                "tse_target_timeout_ms, overlap_join_timeout_ms and "
+                "asr_task_timeout_ms must be positive"
+            )
+        if not (1 <= self.overlap_max_speakers <= self.max_speakers):
+            raise ValueError(
+                "overlap_max_speakers must be in [1, max_speakers]"
+            )
+        if self.speaker_min_active_ms <= 0:
+            raise ValueError("speaker_min_active_ms must be positive")
+        if self.source_min_rms <= 0 or self.source_min_ms <= 0:
+            raise ValueError("source_min_rms and source_min_ms must be positive")
+        if not (0.0 <= self.tse_residual_min_score <= 1.0):
+            raise ValueError("tse_residual_min_score must be in [0, 1]")
+        if self.residual_gain_mode not in ("unit", "ls"):
+            raise ValueError("residual_gain_mode must be 'unit' or 'ls'")
+        if not (
+            0.0
+            <= self.residual_cancel_gain_min
+            <= self.residual_cancel_gain_max
+            <= 1.0
+        ):
+            raise ValueError(
+                "residual_cancel_gain_min/max must satisfy "
+                "0 <= min <= max <= 1"
+            )
+        if self.residual_min_rms <= 0 or self.residual_min_ms <= 0:
+            raise ValueError("residual_min_rms and residual_min_ms must be positive")
+        if self.asr_max_concurrency < 1:
+            raise ValueError("asr_max_concurrency must be positive")
         required_ring_ms = (
             self.max_utterance_ms
             + self.end_silence_ms
@@ -159,15 +194,6 @@ class EngineConfig:
             raise ValueError(
                 "diar_history_s must cover ring_seconds plus max_utterance_ms"
             )
-        wake_words = tuple(w.strip() for w in self.wake_words if w and w.strip())
-        if not wake_words:
-            raise ValueError("wake_words must contain at least one non-empty word")
-        object.__setattr__(self, "wake_words", wake_words)
-        object.__setattr__(
-            self,
-            "backchannels",
-            tuple(b.strip().lower() for b in self.backchannels if b and b.strip()),
-        )
 
         if self.llm_timeout_ms <= 0:
             raise ValueError("llm_timeout_ms must be positive")
@@ -270,7 +296,3 @@ class EngineConfig:
     @property
     def ring_samples(self) -> int:
         return int(self.ring_seconds) * self.sample_rate
-
-    @property
-    def active_dialog_window_samples(self) -> int:
-        return self._samples(self.active_dialog_window_ms)

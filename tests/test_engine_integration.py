@@ -76,7 +76,12 @@ class OnlyAliceBss:
 
     def separate(self, audio, sample_rate=16000, max_sources=2):
         self.calls += 1
-        return [BssSource(synth_voice("alice", 1500, sample_rate), confidence=1.0)]
+        duration_ms = int(round(audio.size * 1000.0 / float(sample_rate)))
+        return [
+            BssSource(
+                synth_voice("alice", duration_ms, sample_rate), confidence=1.0
+            )
+        ]
 
 
 class FailingAsr:
@@ -127,7 +132,7 @@ class FlushFailDiar:
 # ---------------------------------------------------------------------------
 # 1. Single speaker multi-turn flow
 # ---------------------------------------------------------------------------
-def test_single_speaker_wake_active_dialog_other_speaker_backchannel() -> None:
+def test_single_speaker_multi_turn_with_unenrolled_speaker() -> None:
     mic = np.zeros(ms(8500), dtype=np.float32)
     place_voice(mic, "alice", 300, 1800)
     place_voice(mic, "alice", 3000, 4000)
@@ -163,26 +168,35 @@ def test_single_speaker_wake_active_dialog_other_speaker_backchannel() -> None:
     assert f1.text == "小伴，今天天气怎么样"
     assert f1.speaker_id == "alice" and f1.source == "raw"
     assert f1.overlap is False and f1.degraded is False
-    assert f1.trigger_dialogue is True and f1.floor_reason == "wake_word"
+    assert f1.route_reason == "single_speaker"
+    assert f1.revision == 1
     assert f1.identity_confidence > 0.9
     assert f1.start_sample == 0
     assert f1.speech_start_sample == ms(300)
     assert f1.speech_end_sample == ms(1800)
     assert f1.end_sample == ms(1900)
+    assert len(f1.segments) == 1
     assert f1.segments[0].speaker_id == "alice"
     assert f1.segments[0].source == "raw"
-    assert f1.revision == 1
+    assert f1.segments[0].route_reason == "single_speaker"
+    assert f1.segments[0].segment_id == "utt_0001:alice:raw"
+    assert not hasattr(f1, "trigger_dialogue")
+    assert not hasattr(f1, "floor_reason")
+    assert not hasattr(engine, "floor")
+    assert not hasattr(engine, "arbiter")
 
     assert f2.text == "那明天呢" and f2.speaker_id == "alice"
-    assert f2.trigger_dialogue is True and f2.floor_reason == "active_dialog"
+    assert f2.route_reason == "single_speaker"
     assert f2.start_sample == ms(2700) and f2.end_sample == ms(4100)
 
     assert f3.text == "我也想问" and f3.speaker_id == "unknown_2"
-    assert f3.trigger_dialogue is False and f3.floor_reason == "other_speaker"
     assert f3.identity_confidence == 0.0
+    assert f3.route_reason == "single_speaker"
+    assert f3.segments[0].speaker_id == "unknown_2"
+    assert f3.segments[0].text == "我也想问"
 
     assert f4.text == "嗯" and f4.speaker_id == "alice"
-    assert f4.trigger_dialogue is False and f4.floor_reason == "backchannel"
+    assert f4.route_reason == "single_speaker"
 
     metrics = engine.metrics.snapshot()
     assert metrics["utterances_finalized"] == 4
@@ -192,7 +206,6 @@ def test_single_speaker_wake_active_dialog_other_speaker_backchannel() -> None:
     assert metrics["voiceprint_evidences"] >= 1
     assert len(asr.calls) == 4
     assert len(engine.tracks) == 2
-    assert engine.floor.current_speaker == "alice"
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +232,7 @@ def _overlap_with_lead_in_scripts():
     return diar, asr
 
 
-def test_overlap_known_enrolled_speaker_uses_tse() -> None:
+def test_overlap_known_enrolled_speaker_uses_tse_then_residual_bss() -> None:
     mic = _overlap_with_lead_in_audio()
     diar, asr_script = _overlap_with_lead_in_scripts()
     engine, asr, _ = make_engine(
@@ -236,24 +249,39 @@ def test_overlap_known_enrolled_speaker_uses_tse() -> None:
     f = finals[0]
     assert f.text == "小伴，帮我查一下天气"
     assert f.speaker_id == "alice"
-    assert f.source == "tse"
+    assert f.source == "mixed"
     assert f.degraded is False
     assert f.overlap is True
     assert f.overlap_ratio == pytest.approx(0.5, abs=1e-6)
-    assert f.route_reason == "overlap_tse_registry"
-    assert f.trigger_dialogue is True and f.floor_reason == "wake_word"
-    assert f.segments[0].source == "tse"
+    assert f.route_reason == "overlap_tse_residual_bss"
+    assert f.revision == 1
+    assert f.missing_branches == ()
+    assert f.uncovered_speakers == ()
+    assert [(s.speaker_id, s.source, s.text) for s in f.segments] == [
+        ("alice", "tse", "小伴，帮我查一下天气"),
+        ("unknown_bss_1", "bss", "我也想知道"),
+    ]
+    assert f.segments[0].route_reason == "overlap_tse_registry"
+    assert f.segments[0].segment_id == "utt_0001:alice:tse"
+    assert f.segments[1].route_reason == "bss_residual_unknown"
     assert f.identity_confidence > 0.9
     metrics = engine.metrics.snapshot()
     assert metrics["tse_routes"] == 1
+    assert metrics["bss_routes"] == 1
     assert metrics["raw_routes"] == 0
     assert metrics["overlap_utterances"] == 1
-    assert metrics["bss_deferred_jobs"] == 0
-    assert len(asr.calls) == 1
+    assert metrics["tse_targets_requested"] == 1
+    assert metrics["tse_targets_succeeded"] == 1
+    assert metrics["bss_jobs"] == 1
+    assert metrics["bss_input_is_residual"] == 1
+    assert metrics["asr_requests_tse"] == 1
+    assert metrics["asr_requests_bss"] == 1
+    assert metrics["asr_requests"] == 2
+    assert len(asr.calls) == 2
     assert of_type(events, "turn.revision") == []
 
 
-def test_overlap_without_registry_uses_track_cue() -> None:
+def test_overlap_without_registry_uses_residual_bss_for_unknown_speakers() -> None:
     mic = _overlap_with_lead_in_audio()
     diar, asr_script = _overlap_with_lead_in_scripts()
     engine, asr, _ = make_engine(
@@ -266,16 +294,26 @@ def test_overlap_without_registry_uses_track_cue() -> None:
     events = process_audio(engine, mic)
     finish(engine, events)
     final = of_type(events, "turn.final")[0]
-    assert final.source == "tse"
+    assert final.source == "mixed"
     assert final.degraded is False
-    assert final.route_reason == "overlap_tse_track"
-    assert final.speaker_id == "unknown_1"
+    assert final.route_reason == "overlap_residual_bss"
+    assert final.speaker_id == "unknown_bss_1"
     assert final.identity_confidence == 0.0
     assert final.text == "小伴，帮我查一下天气"
+    assert final.revision == 1
+    assert [(s.speaker_id, s.source, s.text) for s in final.segments] == [
+        ("unknown_bss_1", "bss", "小伴，帮我查一下天气"),
+        ("unknown_bss_2", "bss", "我也想知道"),
+    ]
     metrics = engine.metrics.snapshot()
-    assert metrics["tse_routes"] == 1
+    assert metrics["tse_targets_requested"] == 0
+    assert metrics["tse_routes"] == 0
+    assert metrics["bss_routes"] == 2
+    assert metrics["bss_jobs"] == 1
+    assert metrics["bss_input_is_residual"] == 1
+    assert metrics["asr_requests_bss"] == 2
     assert metrics["voiceprint_evidences"] >= 1
-    assert metrics["identities_unknown"] == 1
+    assert metrics["identities_unknown"] == 2
 
 
 def test_overlap_multi_enrolled_speakers_selects_target_voiceprint() -> None:
@@ -352,7 +390,7 @@ def test_tse_selects_best_template_from_multi_voiceprint_speaker() -> None:
     assert float(np.dot(cue, alice_vec)) < 0.5
 
 
-def test_tse_disabled_falls_back_to_raw_degraded_and_bss() -> None:
+def test_tse_disabled_unknown_overlap_uses_residual_bss() -> None:
     mic = np.zeros(ms(2500), dtype=np.float32)
     place_voice(mic, "alice", 200, 1800)
     place_voice(mic, "bob", 300, 1700)
@@ -369,19 +407,26 @@ def test_tse_disabled_falls_back_to_raw_degraded_and_bss() -> None:
     events = process_audio(engine, mic)
     finish(engine, events)
     final = of_type(events, "turn.final")[0]
-    assert final.source == "raw_degraded"
-    assert final.degraded is True
+    assert final.source == "mixed"
+    assert final.degraded is False
     assert final.overlap is True
-    assert final.route_reason == "tse_disabled"
+    assert final.route_reason == "overlap_residual_bss"
     assert final.text == "你好"
-    rev = of_type(events, "turn.revision")
-    assert len(rev) == 1
-    assert rev[0].revision == 2 and rev[0].trigger_dialogue is False
+    assert final.revision == 1
+    assert final.missing_branches == ()
+    assert [(s.speaker_id, s.text, s.source) for s in final.segments] == [
+        ("unknown_bss_1", "你好", "bss"),
+        ("unknown_bss_2", "我也在", "bss"),
+    ]
     metrics = engine.metrics.snapshot()
-    assert metrics["raw_routes"] == 1
+    assert metrics["raw_routes"] == 0
+    assert metrics["raw_fallbacks"] == 0
     assert metrics["tse_routes"] == 0
-    assert metrics["bss_deferred_jobs"] == 1
-    assert metrics["bss_revisions_emitted"] == 1
+    assert metrics["tse_targets_requested"] == 0
+    assert metrics["bss_routes"] == 2
+    assert metrics["bss_jobs"] == 1
+    assert metrics["bss_input_is_residual"] == 1
+    assert of_type(events, "turn.revision") == []
 
 
 # ---------------------------------------------------------------------------
@@ -394,7 +439,7 @@ def _no_cue_overlap_audio() -> np.ndarray:
     return mic
 
 
-def test_unknown_overlap_without_cue_raw_degraded_then_async_bss_revision() -> None:
+def test_unknown_overlap_without_cue_async_bss_single_final() -> None:
     mic = _no_cue_overlap_audio()
     diar = [(200, 1800, 0), (300, 1700, 1)]
     asr_script = [("alice", 0, 2000, "你好"), ("bob", 0, 2000, "我也在")]
@@ -412,44 +457,41 @@ def test_unknown_overlap_without_cue_raw_degraded_then_async_bss_revision() -> N
 
     finals = of_type(events, "turn.final")
     revisions = of_type(events, "turn.revision")
-    assert len(finals) == 1 and len(revisions) == 1
+    assert len(finals) == 1 and revisions == []
     final = finals[0]
-    assert final.source == "raw_degraded"
-    assert final.degraded is True
+    assert final.source == "mixed"
+    assert final.degraded is False
     assert final.overlap is True
-    assert final.route_reason == "no_cue"
+    assert final.route_reason == "overlap_residual_bss"
     assert final.text == "你好"
-    assert final.speaker_id == "unknown_1"
+    assert final.speaker_id == "unknown_bss_1"
     assert final.overlap_ratio > 0.5
-
-    rev = revisions[0]
-    assert rev.utt_id == final.utt_id
-    assert rev.revision_of == final.utt_id
-    assert rev.revision == 2
-    assert rev.source == "bss"
-    assert rev.overlap is True
-    assert rev.trigger_dialogue is False
-    assert rev.floor_reason == "revision_only"
-    assert rev.start_sample == final.start_sample
-    assert rev.end_sample == final.end_sample
-    assert rev.text == "你好 我也在"
-    assert [(s.speaker_id, s.text, s.source) for s in rev.segments] == [
+    assert final.revision == 1
+    assert final.missing_branches == ()
+    assert final.uncovered_speakers == ()
+    assert [(s.speaker_id, s.text, s.source) for s in final.segments] == [
         ("unknown_bss_1", "你好", "bss"),
         ("unknown_bss_2", "我也在", "bss"),
     ]
-    canon = engine.arbiter.canonical_of(final.utt_id)
-    assert canon is not None and canon.revision == 2
-    assert canon.text == "你好 我也在"
+    assert [s.fallback for s in final.segments] == [False, False]
+    assert [s.route_reason for s in final.segments] == [
+        "bss_residual_unknown",
+        "bss_residual_unknown",
+    ]
 
     metrics = engine.metrics.snapshot()
     assert metrics["utterances_finalized"] == 1
     assert metrics["overlap_utterances"] == 1
-    assert metrics["raw_routes"] == 1
-    assert metrics["bss_deferred_jobs"] == 1
-    assert metrics["bss_revisions_emitted"] == 1
-    assert metrics["bss_revisions_suppressed"] == 0
-    assert len(asr.calls) == 3  # main ASR + 2 separated sources
-    for call in asr.calls[1:]:
+    assert metrics["raw_routes"] == 0
+    assert metrics["raw_fallbacks"] == 0
+    assert metrics["bss_routes"] == 2
+    assert metrics["bss_jobs"] == 1
+    assert metrics["bss_input_is_residual"] == 1
+    assert metrics["bss_known_leakage"] == 0
+    assert metrics["bss_duplicate_speakers"] == 0
+    assert metrics["asr_requests_bss"] == 2
+    assert len(asr.calls) == 2  # all separated sources go through ASR
+    for call in asr.calls:
         assert call["start_sample"] == final.start_sample
         assert call["end_sample"] == final.end_sample
 
@@ -457,7 +499,7 @@ def test_unknown_overlap_without_cue_raw_degraded_then_async_bss_revision() -> N
 # ---------------------------------------------------------------------------
 # 4. TSE failure falls back to BSS
 # ---------------------------------------------------------------------------
-def test_tse_failure_falls_back_to_raw_degraded_and_bss() -> None:
+def test_tse_failure_feeds_residual_bss_and_recovers_known_speaker() -> None:
     mic = np.zeros(ms(3200), dtype=np.float32)
     place_voice(mic, "alice", 200, 1900)
     place_voice(mic, "bob", 900, 1700)
@@ -483,23 +525,36 @@ def test_tse_failure_falls_back_to_raw_degraded_and_bss() -> None:
     finish(engine, events)
     final = of_type(events, "turn.final")[0]
     assert bad_tse.calls == 1
-    assert final.source == "raw_degraded"
+    assert final.source == "mixed"
     assert final.degraded is True
-    assert final.route_reason == "tse_failed"
+    assert final.route_reason == "overlap_residual_bss"
     assert final.overlap is True
     assert final.speaker_id == "alice"
     assert final.text == "小伴你好"
-    assert final.trigger_dialogue is True and final.floor_reason == "wake_word"
-    rev = of_type(events, "turn.revision")[0]
-    assert rev.revision == 2
-    assert rev.text == "小伴你好 我也在"
-    assert [s.speaker_id for s in rev.segments] == ["alice", "unknown_bss_2"]
+    assert final.revision == 1
+    assert final.missing_branches == ("tse",)
+    assert final.uncovered_speakers == ()
+    assert [(s.speaker_id, s.source, s.text) for s in final.segments] == [
+        ("alice", "bss", "小伴你好"),
+        ("unknown_bss_2", "bss", "我也在"),
+    ]
+    assert final.segments[0].fallback is True
+    assert final.segments[0].route_reason == "bss_residual_recovery"
+    assert final.segments[1].fallback is False
+    assert final.segments[1].route_reason == "bss_residual_unknown"
+    assert of_type(events, "turn.revision") == []
     metrics = engine.metrics.snapshot()
+    assert metrics["tse_target_failures"] == 1
     assert metrics["tse_errors"] == 1
     assert metrics["tse_routes"] == 0
-    assert metrics["raw_routes"] == 1
-    assert metrics["bss_deferred_jobs"] == 1
-    assert metrics["bss_revisions_emitted"] == 1
+    assert metrics["raw_routes"] == 0
+    assert metrics["raw_fallbacks"] == 0
+    assert metrics["bss_jobs"] == 1
+    assert metrics["bss_input_is_residual"] == 1
+    assert metrics["bss_recovered_known"] == 1
+    assert metrics["bss_routes"] == 2
+    assert metrics["asr_requests_bss"] == 2
+    assert len(asr.calls) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -573,9 +628,12 @@ def test_tts_near_end_barge_in_with_reference() -> None:
     f = finals[0]
     assert f.text == "小伴你好"
     assert f.source == "raw"
+    assert f.route_reason == "single_speaker"
+    assert f.revision == 1
     assert f.speech_start_sample == ms(800)
     assert f.start_sample == ms(500)
-    assert f.trigger_dialogue is True and f.floor_reason == "wake_word"
+    assert f.segments[0].source == "raw"
+    assert f.segments[0].route_reason == "single_speaker"
     metrics = engine.metrics.snapshot()
     assert metrics["barge_in_candidates"] == 1
     assert metrics["utterances_finalized"] == 1
@@ -605,7 +663,9 @@ def test_no_reference_half_duplex_and_echo_tail_gate() -> None:
     assert f.text == "小伴我在"
     assert f.speech_start_sample == ms(2200)  # first 100ms inside 200ms echo tail gated
     assert f.start_sample == ms(1900)  # pre-roll includes the gated onset
-    assert f.trigger_dialogue is True and f.floor_reason == "wake_word"
+    assert f.route_reason == "single_speaker"
+    assert f.revision == 1
+    assert f.segments[0].source == "raw"
     metrics = engine.metrics.snapshot()
     assert metrics["barge_in_candidates"] == 0
     assert metrics["echo_suppressed_frames"] == 110
@@ -666,7 +726,9 @@ def test_close_flushes_partial_utterance_and_is_idempotent() -> None:
     f = finals[0]
     assert f.text == "小伴"
     assert f.end_sample == ms(1100)  # speech_end 1000 + post-roll 100
-    assert f.trigger_dialogue is True and f.floor_reason == "wake_word"
+    assert f.route_reason == "single_speaker"
+    assert f.revision == 1
+    assert f.segments[0].source == "raw"
     assert engine.close() == []
     with pytest.raises(RuntimeError):
         engine.process_chunk(np.zeros(320, dtype=np.float32))
@@ -760,13 +822,14 @@ def test_bss_queue_full_drops_without_blocking_main_path() -> None:
     events.extend(process_audio(engine, mic, end_sample=ms(2500)))
     assert slow.started.wait(2.0) is True
     assert slow.calls == 1
-    assert engine.metrics.get("bss_deferred_jobs") == 1
+    assert engine.metrics.get("bss_jobs") == 1
+    assert engine.metrics.get("bss_input_is_residual") == 1
     assert engine.pending_bss_jobs == 1
 
     events.extend(process_audio(engine, mic, start_sample=ms(2500), end_sample=ms(5300)))
     assert slow.calls == 1
     assert slow.finished.is_set() is False
-    assert engine.metrics.get("bss_deferred_jobs") == 2
+    assert engine.metrics.get("bss_jobs") == 1
     assert engine.metrics.get("bss_dropped_jobs") == 0
     assert engine.pending_bss_jobs == 2
 
@@ -776,9 +839,10 @@ def test_bss_queue_full_drops_without_blocking_main_path() -> None:
     assert elapsed < 2.0
     assert slow.calls == 1
     assert slow.finished.is_set() is False
-    assert engine.metrics.get("bss_deferred_jobs") == 3
     assert engine.metrics.get("bss_dropped_jobs") == 1
-    assert engine.pending_bss_jobs == 2
+    assert engine.metrics.get("branch_dropped_jobs") == 1
+    assert engine.metrics.get("raw_fallbacks") >= 1
+    assert engine.pending_overlap_jobs >= 2
 
     events.extend(process_audio(engine, mic, start_sample=ms(8000), end_sample=ms(9000)))
     assert slow.finished.is_set() is False  # worker still blocked
@@ -787,16 +851,36 @@ def test_bss_queue_full_drops_without_blocking_main_path() -> None:
     finish(engine, events, timeout=5.0)
     assert slow.finished.is_set() is True
     assert slow.calls == 2  # third job was dropped before reaching the backend
-    assert engine.pending_bss_jobs == 0
-    assert of_type(events, "turn.final") and len(of_type(events, "turn.final")) == 3
+    assert engine.pending_overlap_jobs == 0
+    finals = of_type(events, "turn.final")
+    assert len(finals) == 3
+    assert {f.utt_id for f in finals} == {"utt_0001", "utt_0002", "utt_0003"}
+    assert all(f.source == "raw" and f.degraded is True for f in finals)
+    assert all(f.revision == 1 for f in finals)
+    assert all(len(f.segments) == 1 for f in finals)
+    assert all(f.segments[0].source == "raw" for f in finals)
+    assert all(f.segments[0].fallback is True for f in finals)
+    assert all(f.missing_branches == ("bss",) for f in finals)
+    assert sorted(f.route_reason for f in finals) == [
+        "overlap_branch_dropped",
+        "raw_fallback",
+        "raw_fallback",
+    ]
     assert of_type(events, "turn.revision") == []
     metrics = engine.metrics.snapshot()
-    assert metrics["bss_deferred_jobs"] == 3
+    assert metrics["overlap_utterances"] == 3
+    assert metrics["utterances_finalized"] == 3
+    assert metrics["bss_jobs"] == 2
+    assert metrics["bss_input_is_residual"] == 2
     assert metrics["bss_dropped_jobs"] == 1
+    assert metrics["branch_dropped_jobs"] == 1
     assert metrics["bss_failed_jobs"] == 0
-    assert metrics["bss_revisions_suppressed"] == 2
-    assert metrics["bss_revisions_emitted"] == 0
-    assert len(asr.calls) == 3  # only the three main-path ASR calls
+    assert metrics["bss_routes"] == 0
+    assert metrics["raw_fallbacks"] == 3
+    assert metrics["raw_routes"] == 3
+    assert metrics["asr_requests_raw"] == 3
+    assert metrics["asr_requests"] == 3  # only the three RAW fallback ASR calls
+    assert len(asr.calls) == 3
 
 
 def test_bss_failure_is_counted_and_does_not_break_main_path() -> None:
@@ -814,18 +898,30 @@ def test_bss_failure_is_counted_and_does_not_break_main_path() -> None:
     finish(engine, events)
     finals = of_type(events, "turn.final")
     assert len(finals) == 1
-    assert finals[0].source == "raw_degraded"
-    assert finals[0].degraded is True
-    assert finals[0].route_reason == "tse_unavailable"
+    final = finals[0]
+    assert final.source == "raw"
+    assert final.degraded is True
+    assert final.route_reason == "raw_fallback"
+    assert final.revision == 1
+    assert final.missing_branches == ("bss",)
+    assert final.uncovered_speakers == ("unknown_2",)
+    assert [(s.speaker_id, s.source, s.fallback, s.route_reason) for s in final.segments] == [
+        ("unknown_1", "raw", True, "raw_fallback")
+    ]
     assert of_type(events, "turn.revision") == []
     metrics = engine.metrics.snapshot()
-    assert metrics["bss_deferred_jobs"] == 1
+    assert metrics["bss_jobs"] == 1
+    assert metrics["bss_input_is_residual"] == 1
     assert metrics["bss_failed_jobs"] == 1
-    assert metrics["bss_revisions_emitted"] == 0
+    assert metrics["bss_routes"] == 0
+    assert metrics["raw_fallbacks"] == 1
+    assert metrics["raw_routes"] == 1
+    assert metrics["asr_requests_raw"] == 1
+    assert metrics["asr_requests"] == 1
     assert len(asr.calls) == 1
 
 
-def test_bss_equivalent_revision_suppressed() -> None:
+def test_bss_known_source_backfills_speaker_without_tse() -> None:
     mic = np.zeros(ms(2600), dtype=np.float32)
     place_voice(mic, "alice", 200, 1700)
     place_voice(mic, "bob", 800, 1500)
@@ -847,21 +943,36 @@ def test_bss_equivalent_revision_suppressed() -> None:
     events = process_audio(engine, mic)
     finish(engine, events)
     final = of_type(events, "turn.final")[0]
-    assert final.source == "raw_degraded"
+    assert final.source == "bss"
     assert final.degraded is True
-    assert final.route_reason == "tse_unavailable"
+    assert final.route_reason == "bss_residual_recovery"
     assert final.speaker_id == "alice"
     assert final.text == "小伴你好"
-    assert final.trigger_dialogue is True
-    assert of_type(events, "turn.revision") == []
+    assert final.identity_confidence > 0.9
+    assert final.revision == 1
+    assert final.missing_branches == ("tse", "bss")
+    assert final.uncovered_speakers == ("unknown_2",)
+    assert [(s.speaker_id, s.source, s.fallback, s.route_reason) for s in final.segments] == [
+        ("alice", "bss", True, "bss_residual_recovery")
+    ]
     assert only_alice.calls == 1
+    assert of_type(events, "turn.revision") == []
     metrics = engine.metrics.snapshot()
-    assert metrics["bss_deferred_jobs"] == 1
-    assert metrics["bss_revisions_suppressed"] == 1
-    assert metrics["bss_revisions_emitted"] == 0
+    assert metrics["bss_jobs"] == 1
+    assert metrics["bss_input_is_residual"] == 1
+    assert metrics["bss_sources_returned"] == 1
+    assert metrics["bss_recovered_known"] == 1
+    assert metrics["bss_routes"] == 1
+    assert metrics["bss_failed_jobs"] == 0
+    assert metrics["bss_source_failures"] == 0
+    assert metrics["tse_routes"] == 0
+    assert metrics["raw_routes"] == 0
+    assert metrics["raw_fallbacks"] == 0
+    assert metrics["asr_requests_bss"] == 1
+    assert metrics["asr_requests"] == 1
 
 
-def test_bss_inline_mode_emits_revision_without_wait() -> None:
+def test_bss_inline_mode_emits_single_final_without_wait() -> None:
     cfg = EngineConfig(bss_async=False)
     mic = _no_cue_overlap_audio()
     diar = [(200, 1800, 0), (300, 1700, 1)]
@@ -875,14 +986,23 @@ def test_bss_inline_mode_emits_revision_without_wait() -> None:
         bss=SpectralBssBackend(),
     )
     events = process_audio(engine, mic)
-    assert len(of_type(events, "turn.final")) == 1
-    assert len(of_type(events, "turn.revision")) == 1
+    finals = of_type(events, "turn.final")
+    assert len(finals) == 1
+    assert len(of_type(events, "turn.revision")) == 0
+    final = finals[0]
+    assert final.revision == 1
+    assert final.source == "mixed"
+    assert final.route_reason == "overlap_residual_bss"
+    assert len(final.segments) == 2
     assert engine.pending_bss_jobs == 0
     closed = engine.close()
+    assert of_type(closed, "turn.final") == []
     assert of_type(closed, "turn.revision") == []
     metrics = engine.metrics.snapshot()
-    assert metrics["bss_deferred_jobs"] == 1
-    assert metrics["bss_revisions_emitted"] == 1
+    assert metrics["bss_jobs"] == 1
+    assert metrics["bss_input_is_residual"] == 1
+    assert metrics["bss_routes"] == 2
+    assert metrics["asr_requests_bss"] == 2
     assert metrics["bss_failed_jobs"] == 0
 
 

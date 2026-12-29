@@ -121,7 +121,7 @@ def of_type(events: Sequence[object], event_type: str) -> List[object]:
 # ---------------------------------------------------------------------------
 # Scenarios
 # ---------------------------------------------------------------------------
-def scenario_single_speaker_floor() -> Tuple[List[object], dict, str]:
+def scenario_single_speaker_turns() -> Tuple[List[object], dict, str]:
     mic = np.zeros(ms(8500), dtype=np.float32)
     place_voice(mic, "alice", 300, 1800)
     place_voice(mic, "alice", 3000, 4000)
@@ -145,20 +145,17 @@ def scenario_single_speaker_floor() -> Tuple[List[object], dict, str]:
     events = feed(engine, mic)
     finals = of_type(events, "turn.final")
     assert len(finals) == 4
-    assert [f.floor_reason for f in finals] == [
-        "wake_word",
-        "active_dialog",
-        "other_speaker",
-        "backchannel",
-    ]
-    assert [f.trigger_dialogue for f in finals] == [True, True, False, False]
+    assert [f.revision for f in finals] == [1, 1, 1, 1]
+    assert all(f.route_reason == "single_speaker" for f in finals)
+    assert all(f.segments[0].source == "raw" for f in finals)
+    assert of_type(events, "turn.revision") == []
     assert finals[0].speaker_id == "alice"
     assert finals[2].speaker_id != "alice"
     engine.metrics.set("finalized_turns", len(finals))
     return (
         events,
         engine.metrics.snapshot(),
-        "注册说话人 alice 的四轮对话：wake_word → active_dialog → other_speaker → backchannel",
+        "注册说话人 alice 与未注册 bob 的四轮语音输入：每轮不可变 turn.final（无 Floor 判定）",
     )
 
 
@@ -185,19 +182,23 @@ def scenario_overlap_tse_registry() -> Tuple[List[object], dict, str]:
     finals = of_type(events, "turn.final")
     assert len(finals) == 1
     final = finals[0]
-    assert final.source == "tse" and final.route_reason == "overlap_tse_registry"
+    assert final.source == "mixed" and final.route_reason == "overlap_tse_residual_bss"
     assert final.speaker_id == "alice" and final.overlap is True
-    assert final.trigger_dialogue is True and final.floor_reason == "wake_word"
+    assert final.degraded is False and final.revision == 1
+    assert [(s.speaker_id, s.source) for s in final.segments] == [
+        ("alice", "tse"),
+        ("unknown_bss_1", "bss"),
+    ]
     assert of_type(events, "turn.revision") == []
     engine.metrics.set("finalized_turns", len(finals))
     return (
         events,
         engine.metrics.snapshot(),
-        "已知注册目标重叠：声纹模板 cue → TSE 提取 alice → RAW/TSE 单路转写",
+        "已知注册目标重叠：声纹 cue → 逐个 TSE 提取 alice → 残差 BSS 分离未知说话人 → 分路 ASR",
     )
 
 
-def scenario_unknown_overlap_bss_revision() -> Tuple[List[object], dict, str]:
+def scenario_unknown_overlap_residual_bss() -> Tuple[List[object], dict, str]:
     mic = np.zeros(ms(2500), dtype=np.float32)
     place_voice(mic, "carol", 200, 1800)
     place_voice(mic, "dave", 300, 1700)
@@ -213,20 +214,18 @@ def scenario_unknown_overlap_bss_revision() -> Tuple[List[object], dict, str]:
     events = feed(engine, mic)
     finals = of_type(events, "turn.final")
     revisions = of_type(events, "turn.revision")
-    assert len(finals) == 1 and len(revisions) == 1
+    assert len(finals) == 1 and revisions == []
     final = finals[0]
-    rev = revisions[0]
-    assert final.source == "raw_degraded" and final.route_reason == "no_cue"
-    assert final.degraded is True and final.overlap is True
-    assert final.trigger_dialogue is False and final.floor_reason == "no_wake_word"
-    assert rev.revision == 2 and rev.trigger_dialogue is False
-    assert rev.floor_reason == "revision_only"
-    assert {s.text for s in rev.segments} == {"我是卡罗尔", "我是戴夫"}
+    assert final.source == "mixed" and final.route_reason == "overlap_residual_bss"
+    assert final.degraded is False and final.overlap is True
+    assert final.revision == 1
+    assert {s.text for s in final.segments} == {"我是卡罗尔", "我是戴夫"}
+    assert all(s.source == "bss" for s in final.segments)
     engine.metrics.set("finalized_turns", len(finals))
     return (
         events,
         engine.metrics.snapshot(),
-        "未知重叠无 cue：主路 RAW_DEGRADED，异步 BSS 分离两路并产出 turn.revision（不触发对话）",
+        "未知重叠无 cue：未知说话人不进 TSE，残差（=clean）BSS 分离两路后一次收敛输出 turn.final",
     )
 
 
@@ -254,18 +253,18 @@ def scenario_tse_failure_fallback_bss() -> Tuple[List[object], dict, str]:
     finals = of_type(events, "turn.final")
     revisions = of_type(events, "turn.revision")
     assert failing_tse.calls == 1
-    assert len(finals) == 1 and len(revisions) == 1
+    assert len(finals) == 1 and revisions == []
     final = finals[0]
-    rev = revisions[0]
-    assert final.source == "raw_degraded" and final.route_reason == "tse_failed"
-    assert final.trigger_dialogue is True and final.floor_reason == "wake_word"
-    assert rev.revision == 2 and rev.trigger_dialogue is False
-    assert rev.segments[0].speaker_id == "alice"
+    assert final.source == "mixed" and final.route_reason == "overlap_residual_bss"
+    assert final.degraded is True and final.missing_branches == ("tse",)
+    assert final.revision == 1
+    assert final.segments[0].speaker_id == "alice"
+    assert final.segments[0].source == "bss" and final.segments[0].fallback is True
     engine.metrics.set("finalized_turns", len(finals))
     return (
         events,
         engine.metrics.snapshot(),
-        "TSE 抛异常：回退 RAW_DEGRADED 并异步 BSS 修订，主链路不中断",
+        "TSE 抛异常：失败目标不参与残差消除，残差 BSS 恢复已知 alice 并输出 degraded turn.final",
     )
 
 
@@ -310,12 +309,13 @@ def scenario_tts_near_end_barge_in() -> Tuple[List[object], dict, str]:
     assert len(finals) == 1
     final = finals[0]
     assert final.text == "小伴你好"
-    assert final.trigger_dialogue is True and final.floor_reason == "wake_word"
+    assert final.route_reason == "single_speaker" and final.revision == 1
+    assert of_type(events, "turn.revision") == []
     engine.metrics.set("finalized_turns", len(finals))
     return (
         events,
         engine.metrics.snapshot(),
-        "TTS 播放中近端语音打断：barge_in.candidate → 正常端点/ASR/唤醒词触发",
+        "TTS 播放中近端语音：barge_in.candidate（advisory）→ 正常端点/ASR；是否打断由业务决定",
     )
 
 
@@ -366,9 +366,9 @@ def scenario_short_noise_discarded() -> Tuple[List[object], dict, str]:
 
 
 SCENARIOS: Sequence[Tuple[str, Callable[[], Tuple[List[object], dict, str]]]] = (
-    ("single_speaker_floor", scenario_single_speaker_floor),
+    ("single_speaker_turns", scenario_single_speaker_turns),
     ("overlap_tse_registry", scenario_overlap_tse_registry),
-    ("unknown_overlap_bss_revision", scenario_unknown_overlap_bss_revision),
+    ("unknown_overlap_residual_bss", scenario_unknown_overlap_residual_bss),
     ("tse_failure_fallback_bss", scenario_tse_failure_fallback_bss),
     ("tts_echo_only", scenario_tts_echo_only),
     ("tts_near_end_barge_in", scenario_tts_near_end_barge_in),

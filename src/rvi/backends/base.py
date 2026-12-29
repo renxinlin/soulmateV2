@@ -100,7 +100,7 @@ class AsrBackend(Protocol):
 
 @runtime_checkable
 class TranscriptCorrector(Protocol):
-    """Optional tail module applied to ASR text before floor/arbitration."""
+    """Optional tail module applied to ASR text before input events are emitted."""
 
     def correct(self, text: str, context: CorrectionContext) -> str: ...
 

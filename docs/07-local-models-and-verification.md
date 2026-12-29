@@ -115,7 +115,8 @@ python3 scripts/verify_local_models.py
 
 - 单人与多轮：预热后单说话人第 2 轮端点音频延迟 1078 ms + ASR 477 ms = **预计端到端 1555 ms**；冷启动首轮 4.87–5.09 s；
 - 已注册重叠 TSE：两轮均走 `tse/overlap_tse_registry`，热终结 5632 ms（预计端到端 7101 ms）；
-- 未知重叠异步 BSS：主路 `raw_degraded` + 2 段 `turn.revision`，BSS 修订在 `turn.final` 后 41.7 s 完成（主链路不阻塞）；
+- 已注册目标重叠 TSE：M12 前为 `tse/overlap_tse_registry`；M12 迁移后按新流程（TSE 残差 BSS）旧结果仅作历史参考，见 `docs/08`；
+- 未知重叠异步 BSS（历史 2026-12-24 结果）：主路 `raw_degraded` + 2 段 `turn.revision`，BSS 修订在 `turn.final` 后 41.7 s 完成（主链路不阻塞）；M12 后统一为一次 `turn.final`（`source="mixed"`/`route_reason="overlap_residual_bss"`/两段 `unknown_bss_*`），见 `docs/08`；
 - TTS 回声+近端打断：`barge_in.candidate` 500 ms，纯回声前缀无事件；
 - 静音+短噪声：0 `turn.final`、0 误触发。
 - 期间发现并修复 D-08（见第 5 节）；回归 `pytest` **98 passed, 4 skipped**（10.00 s）。
@@ -152,6 +153,6 @@ python3 scripts/simulate_demo.py
 1. GPU/目标硬件的精度、时延 P50/P95、显存与吞吐（含 Nemotron BF16、SenseVoice GPU、TSE/BSS GPU、ASR 并发）；
 2. 真机 AEC 的 ERLE/双讲/时钟对齐/误打断率（当前 `LoopbackAec` 仅为宿主 DSP 语义参考实现）；
 3. 声纹阈值校准：本次同人 0.667 低于默认 0.70，需真机/领域数据重新标定 `identity_min_score` / `identity_min_margin` 并验证 FAR/FRR/EER；
-4. 完整重叠场景的全本地引擎路径：已在 CPU 上用真实权重跑通端到端场景（TSE 注册 cue 两轮、未知重叠 RAW_DEGRADED + 异步 BSS 两段修订，`docs/08`），但结果仅覆盖 4 核 CPU 短样例，且 TSE 热终结 5632 ms、BSS 异步 41.7 s 远超门禁；目标 GPU/真机的精度、重叠率阈值与 P95 时延仍需回归；
+4. 完整重叠场景的全本地引擎路径：已在 CPU 上用真实权重跑通端到端场景（2026-12-24 旧流程 TSE 两轮 / 未知重叠异步 BSS 修订；2026-12-29 按 `docs/15` 新流程重跑为已知逐个 TSE→残差 BSS→逐分支 ASR、未知重叠残差 BSS 一次 `turn.final`，见 `docs/08`）；结果仅覆盖 4 核 CPU 短样例，CPU 真实模型收敛需较长超时（脚本显式覆盖 `overlap_join_timeout_ms=180000` 等并记录在 `engine_config`），远不止于实时在途预算；目标 GPU/真机的残差消除质量、重叠率阈值与 P95 时延仍需回归；
 5. WeSep 非官方 ONNX 权重的许可证复核与模型来源确认；MossFormer2 权重/代码许可证随 ClearerVoice-Studio 复核；
 6. 8 小时稳定性、内存增长、BSS 队列背压与故障注入。

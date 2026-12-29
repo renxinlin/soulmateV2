@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import queue
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import Deque, Dict, List, Optional, Tuple
+from typing import Deque, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
-from ..audio import AudioRingBuffer
+from ..audio import AudioRingBuffer, rms
 from ..backends.base import (
     AecBackend,
     AsrBackend,
@@ -24,20 +23,35 @@ from ..backends.base import (
 )
 from ..config import EngineConfig
 from ..types import (
+    AsrResult,
     BargeInCandidateEvent,
-    BssJobResult,
+    BssCapability,
+    BssSource,
     CorrectionContext,
     DiarizationResult,
     IdentificationResult,
     SpeakerSegment,
     SpeechStartedEvent,
+    TseCapability,
+    TseTargetResult,
     TurnFinalEvent,
     UtteranceDiscardedEvent,
     VadFrame,
 )
-from .arbiter import ResultArbiter
-from .floor import FloorManager
+from .executors import (
+    TIMEOUT,
+    AsrExecutor,
+    AsrTask,
+    SeparationScheduler,
+    call_with_timeout,
+)
 from .metrics import Metrics
+from .overlap import (
+    ActiveSpeakerSet,
+    ResidualBuilder,
+    SpeakerRef,
+    audio_active_ms,
+)
 from .registry import VoiceprintRegistry
 from .tracks import SpeakerTrack, TrackManager
 
@@ -55,12 +69,48 @@ class _Utterance:
 
 
 @dataclass
-class _BssJob:
+class _OverlapJob:
     utt_id: str
-    audio: np.ndarray
+    clean_audio: np.ndarray
+    audio_start: int
+    audio_end: int
     start_sample: int
     end_sample: int
-    context: Tuple[str, ...] = ()
+    speech_start_sample: int
+    speech_end_sample: int
+    overlap_ratio: float
+    active_set: ActiveSpeakerSet
+    dominant_slot: Optional[int]
+    recent_context: Tuple[str, ...]
+    deadline: float
+
+
+@dataclass
+class _TseCandidate:
+    ref: SpeakerRef
+    task: AsrTask
+
+
+@dataclass
+class _BssCandidate:
+    index: int
+    source_id: str
+    matched_speaker_id: Optional[str]
+    confidence: float
+    quality: float
+    task: AsrTask
+
+
+@dataclass
+class _RawCandidate:
+    task: AsrTask
+
+
+@dataclass
+class _DroppedOverlap:
+    job: _OverlapJob
+    task: AsrTask
+    deadline: float
 
 
 class VoiceInputEngine:
@@ -76,7 +126,6 @@ class VoiceInputEngine:
         tse: Optional[TseBackend] = None,
         bss: Optional[BssBackend] = None,
         registry: Optional[VoiceprintRegistry] = None,
-        floor: Optional[FloorManager] = None,
         metrics: Optional[Metrics] = None,
         corrector: Optional[TranscriptCorrector] = None,
     ) -> None:
@@ -102,7 +151,7 @@ class VoiceInputEngine:
             maxlen=max(0, int(cfg.llm_context_turns))
         )
         self._correction_glossary: Tuple[str, ...] = tuple(
-            dict.fromkeys((*cfg.llm_glossary, *cfg.wake_words))
+            dict.fromkeys(cfg.llm_glossary)
         )
         if registry is None and voiceprint is not None:
             registry = VoiceprintRegistry(
@@ -114,9 +163,7 @@ class VoiceInputEngine:
                 min_margin=cfg.identity_min_margin,
             )
         self.registry = registry
-        self.floor = floor or FloorManager.from_config(cfg)
         self.metrics = metrics or Metrics()
-        self.arbiter = ResultArbiter()
         self.tracks = TrackManager(cfg.max_speakers)
 
         self._clean_ring = AudioRingBuffer(cfg.ring_samples)
@@ -141,14 +188,35 @@ class VoiceInputEngine:
         self._evidence_end = 0
         self._evidence_len = 0
 
-        # Async BSS
-        self._bss_queue: Optional[queue.Queue] = None
-        if cfg.bss_enabled and bss is not None:
-            self._bss_queue = queue.Queue(maxsize=cfg.bss_queue_size)
-        self._bss_results: "queue.Queue[BssJobResult]" = queue.Queue()
-        self._bss_worker: Optional[threading.Thread] = None
-        self._bss_cond = threading.Condition()
-        self._bss_pending = 0
+        # Overlap / branch ASR execution
+        self._residual_builder = ResidualBuilder(
+            min_score=cfg.tse_residual_min_score,
+            gain_mode=cfg.residual_gain_mode,
+            gain_min=cfg.residual_cancel_gain_min,
+            gain_max=cfg.residual_cancel_gain_max,
+            min_rms=cfg.residual_min_rms,
+            min_ms=cfg.residual_min_ms,
+            sample_rate=cfg.sample_rate,
+            frame_ms=cfg.frame_ms,
+        )
+        self._asr_executor = AsrExecutor(
+            asr,
+            sample_rate=cfg.sample_rate,
+            max_concurrency=cfg.asr_max_concurrency,
+            metrics=self.metrics,
+        )
+        self._overlap_cond = threading.Condition()
+        self._overlap_results: Deque[List[object]] = deque()
+        self._overlap_pending = 0
+        self._dropped_jobs: List[_DroppedOverlap] = []
+        self._closing_no_wait = False
+        self._scheduler: Optional[SeparationScheduler] = None
+        if cfg.bss_async:
+            self._scheduler = SeparationScheduler(
+                self._overlap_worker,
+                max_queue_size=cfg.bss_queue_size,
+                on_drop=self._on_overlap_job_dropped,
+            )
 
         self._closed = False
 
@@ -161,8 +229,13 @@ class VoiceInputEngine:
 
     @property
     def pending_bss_jobs(self) -> int:
-        with self._bss_cond:
-            return self._bss_pending
+        with self._overlap_cond:
+            return self._overlap_pending
+
+    @property
+    def pending_overlap_jobs(self) -> int:
+        with self._overlap_cond:
+            return self._overlap_pending
 
     def enroll(
         self,
@@ -182,7 +255,6 @@ class VoiceInputEngine:
             raise RuntimeError("engine is closed")
         active = bool(active)
         if self._tts_active and not active:
-            self.floor.refresh(self._next_sample)
             self._echo_hold_until = max(
                 self._echo_hold_until, self._next_sample + self.config.echo_tail_samples
             )
@@ -229,15 +301,16 @@ class VoiceInputEngine:
         events: List[object] = []
         chunk_start = self._next_sample
         chunk_end = chunk_start + int(mic_arr.size)
-        assert chunk_start == (self._clean_ring.latest_sample if self._clean_ring.total_samples else 0)
+        assert chunk_start == (
+            self._clean_ring.latest_sample if self._clean_ring.total_samples else 0
+        )
 
-        # TTS state transitions and echo tail gating.
+        # TTS state transitions and echo tail gating (AEC only; no Floor).
         prev_tts = self._tts_active
         if prev_tts and not tts:
             self._echo_hold_until = max(
                 self._echo_hold_until, chunk_start + cfg.echo_tail_samples
             )
-            self.floor.refresh(chunk_start)
         self._tts_active = tts
         if tts and ref_arr is None:
             # Half-duplex fallback: suppress all frames while TTS plays.
@@ -280,8 +353,9 @@ class VoiceInputEngine:
         self._diar_buffer = np.concatenate([self._diar_buffer, clean])
         self._process_diar_buffer(events)
 
-        # ---- Async BSS results --------------------------------------------
-        events.extend(self._drain_bss_results())
+        # ---- Converged overlap results / dropped-branch raw fallback ------
+        events.extend(self._drain_overlap_results())
+        events.extend(self._poll_dropped_jobs())
 
         # ---- Prune bounded histories --------------------------------------
         self._prune(chunk_end)
@@ -298,13 +372,23 @@ class VoiceInputEngine:
 
     def wait_async(self, timeout: float = 5.0) -> List[object]:
         deadline = time.monotonic() + max(0.0, float(timeout))
-        with self._bss_cond:
-            while self._bss_pending > 0:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                self._bss_cond.wait(remaining)
-        return self._drain_bss_results()
+        events: List[object] = []
+        while True:
+            events.extend(self._drain_overlap_results())
+            events.extend(self._poll_dropped_jobs())
+            with self._overlap_cond:
+                pending = self._overlap_pending
+            if pending <= 0:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            with self._overlap_cond:
+                if self._overlap_pending > 0:
+                    self._overlap_cond.wait(min(remaining, 0.05))
+        events.extend(self._drain_overlap_results())
+        events.extend(self._poll_dropped_jobs())
+        return events
 
     def close(self, wait_async: bool = True) -> List[object]:
         if self._closed:
@@ -323,9 +407,7 @@ class VoiceInputEngine:
             utt = self._current_utterance
             self._current_utterance = None
             speech_end = utt.last_speech_end_sample
-            end_sample = min(
-                speech_end + cfg.post_roll_samples, self._next_sample
-            )
+            end_sample = min(speech_end + cfg.post_roll_samples, self._next_sample)
             self._finalize_utterance(
                 utt,
                 speech_end=speech_end,
@@ -335,11 +417,51 @@ class VoiceInputEngine:
             )
 
         if wait_async:
-            events.extend(self.wait_async(timeout=10.0))
+            wait_timeout = max(
+                10.0, cfg.overlap_join_timeout_ms / 1000.0 + 2.0
+            )
+            events.extend(self.wait_async(timeout=wait_timeout))
+            events.extend(self._poll_dropped_jobs())
+            with self._overlap_cond:
+                leftover = list(self._dropped_jobs)
+                self._dropped_jobs.clear()
+            for rec in leftover:
+                self._asr_executor.cancel(rec.task)
+                self.metrics.inc("overlap_branch_timeouts")
+                self.metrics.inc("utterances_discarded")
+                self._record_dropped_discard_coverage(rec.job)
+                events.append(
+                    UtteranceDiscardedEvent(
+                        utt_id=rec.job.utt_id,
+                        start_sample=rec.job.start_sample,
+                        end_sample=rec.job.end_sample,
+                        reason="overlap_join_timeout",
+                    )
+                )
+                self._finish_overlap_pending()
+            if self._scheduler is not None:
+                self._scheduler.close(wait=True, timeout=2.0)
+            events.extend(self._drain_overlap_results())
+            self._asr_executor.close(cancel_pending=True)
+            with self._overlap_cond:
+                self._overlap_pending = 0
+                self._overlap_cond.notify_all()
         else:
-            events.extend(self._drain_bss_results())
+            events.extend(self._drain_overlap_results())
+            self._closing_no_wait = True
+            with self._overlap_cond:
+                dropped = list(self._dropped_jobs)
+                self._dropped_jobs.clear()
+                self._overlap_results.clear()
+                self._overlap_pending = 0
+                self._overlap_cond.notify_all()
+            for rec in dropped:
+                self._asr_executor.cancel(rec.task)
+            if self._scheduler is not None:
+                self._scheduler.close(wait=False)
+            self._asr_executor.close(cancel_pending=True)
+            events.extend(self._drain_overlap_results())
 
-        self._stop_bss_worker(wait=wait_async)
         self._closed = True
         return events
 
@@ -457,8 +579,6 @@ class VoiceInputEngine:
             self._diar_buffer_start = start + cfg.diar_chunk_samples
             results = self.diarization.process_chunk(chunk, start, is_final=False)
             self._handle_diar_results(results)
-        if self._diar_buffer.size == 0 and self._diar_buffer_start is not None:
-            pass  # keep start for next append; overwritten when empty at chunk start
 
     def _flush_diar(self) -> None:
         try:
@@ -587,6 +707,115 @@ class VoiceInputEngine:
         dominant_slot = int(np.argmax(prob_sum)) if prob_sum is not None else None
         return overlap, ratio, dominant_slot
 
+    def _build_active_speakers(
+        self,
+        speech_start: int,
+        speech_end: int,
+        dominant_slot: Optional[int],
+    ) -> ActiveSpeakerSet:
+        cfg = self.config
+        rows = [
+            (ts, item)
+            for ts, item in self._diar_history.items()
+            if speech_start <= ts < speech_end
+        ]
+        active_ms: Dict[int, int] = {}
+        prob_sum: Dict[int, float] = {}
+        for _, (row, hop) in rows:
+            arr = np.asarray(row, dtype=np.float32)
+            if arr.ndim != 1 or arr.size == 0:
+                continue
+            hop_ms = max(1, int(round(hop * 1000.0 / float(cfg.sample_rate))))
+            for slot_raw in np.flatnonzero(arr >= cfg.diar_active_threshold):
+                slot = int(slot_raw)
+                if slot >= cfg.max_speakers:
+                    continue
+                active_ms[slot] = active_ms.get(slot, 0) + hop_ms
+                prob_sum[slot] = prob_sum.get(slot, 0.0) + float(arr[slot])
+        slots = [
+            slot
+            for slot, ms in active_ms.items()
+            if ms >= cfg.speaker_min_active_ms
+        ]
+        limit = min(cfg.max_speakers, cfg.overlap_max_speakers)
+        slots.sort(key=lambda s: (-active_ms[s], -prob_sum[s], s))
+        slots = slots[:limit]
+
+        refs: List[SpeakerRef] = []
+        for slot in slots:
+            track = self.tracks.get(slot)
+            if track is None:
+                track = self.tracks.get_or_create(slot, at_sample=speech_start)
+            confirmed = bool(
+                track.resolved
+                and track.speaker_id
+                and float(track.identity_confidence) >= cfg.identity_min_score
+            )
+            speaker_id: Optional[str] = None
+            identity_conf = 0.0
+            cue: Optional[np.ndarray] = None
+            cue_source = "none"
+            if confirmed and track.speaker_id:
+                speaker_id = track.speaker_id
+                identity_conf = float(track.identity_confidence)
+                if cfg.tse_use_enrolled_cue and self.registry is not None:
+                    try:
+                        candidate = self.registry.cue_for(
+                            speaker_id, query=track.embedding
+                        )
+                    except Exception:
+                        candidate = None
+                    cue = self._valid_cue(candidate)
+                    if cue is not None:
+                        cue_source = "registry"
+                if cue is None and track.embedding is not None:
+                    cue = self._valid_cue(track.embedding)
+                    if cue is not None:
+                        cue_source = "track"
+            key = (
+                speaker_id
+                if confirmed and speaker_id
+                else f"slot:{slot}"
+            )
+            refs.append(
+                SpeakerRef(
+                    key=key,
+                    slot=slot,
+                    speaker_id=speaker_id,
+                    track_id=track.track_id,
+                    voiceprint_confirmed=confirmed,
+                    cue=cue,
+                    identity_confidence=identity_conf,
+                    active_ms=active_ms[slot],
+                    prob_sum=prob_sum[slot],
+                    is_dominant=(slot == dominant_slot),
+                    cue_source=cue_source,
+                    label=track.label,
+                )
+            )
+        refs.sort(key=lambda ref: ref.sort_key)
+        return ActiveSpeakerSet(
+            speakers=tuple(refs),
+            detected=len(refs),
+            dominant_slot=dominant_slot,
+        )
+
+    @staticmethod
+    def _valid_cue(cue: object) -> Optional[np.ndarray]:
+        if cue is None:
+            return None
+        try:
+            arr = np.asarray(cue, dtype=np.float32)
+        except Exception:
+            return None
+        if arr.ndim != 1 or arr.size == 0:
+            return None
+        if not np.all(np.isfinite(arr)):
+            return None
+        if float(np.linalg.norm(arr)) <= 1e-8:
+            return None
+        return np.array(arr, dtype=np.float32, copy=True)
+
     # ------------------------------------------------------------------
     # Finalization / routing / ASR
     # ------------------------------------------------------------------
@@ -599,6 +828,15 @@ class VoiceInputEngine:
             return
         with self._context_lock:
             self._recent_transcripts.append(text)
+
+    def _remember_overlap_transcripts(self, texts: Sequence[str]) -> None:
+        if not self._recent_transcripts.maxlen:
+            return
+        with self._context_lock:
+            for text in texts:
+                if not text or text in self._recent_transcripts:
+                    continue
+                self._recent_transcripts.append(text)
 
     def _correct_transcript(
         self,
@@ -689,22 +927,6 @@ class VoiceInputEngine:
                 except Exception:
                     self.metrics.inc("voiceprint_errors")
 
-        cue: Optional[np.ndarray] = None
-        cue_source = "none"
-        if (
-            track.speaker_id
-            and cfg.tse_use_enrolled_cue
-            and self.registry is not None
-        ):
-            cue = self.registry.cue_for(
-                track.speaker_id, query=track.embedding
-            )
-            if cue is not None:
-                cue_source = "registry"
-        if cue is None and track.embedding is not None:
-            cue = track.embedding
-            cue_source = "track"
-
         audio_start = max(utt.start_sample, self._clean_ring.earliest_sample)
         audio_end = min(end_sample, self._clean_ring.latest_sample)
         if audio_end <= audio_start:
@@ -723,63 +945,79 @@ class VoiceInputEngine:
             return
         clean_audio = self._clean_ring.get(audio_start, audio_end)
 
-        route_source = "raw"
-        route_reason = "single_speaker"
-        degraded = False
-        route_audio = clean_audio
-
         if not overlap:
-            self.metrics.inc("raw_routes")
-        else:
-            tse_ok = False
-            if cfg.tse_enabled and self.tse is not None and cue is not None:
-                try:
-                    cue_arr = np.asarray(cue, dtype=np.float32)
-                    if (
-                        cue_arr.ndim != 1
-                        or cue_arr.size == 0
-                        or not np.all(np.isfinite(cue_arr))
-                        or float(np.linalg.norm(cue_arr)) <= 1e-8
-                    ):
-                        raise ValueError("invalid target cue")
-                    tse_out = self.tse.extract(
-                        clean_audio, cue_arr.copy(), cfg.sample_rate
-                    )
-                    tse_arr = np.asarray(tse_out, dtype=np.float32)
-                    if tse_arr.ndim != 1 or tse_arr.size != clean_audio.size:
-                        raise ValueError("TSE output length mismatch")
-                    if not np.all(np.isfinite(tse_arr)):
-                        raise ValueError("TSE output contains non-finite samples")
-                    route_audio = tse_arr
-                    route_source = "tse"
-                    route_reason = f"overlap_tse_{cue_source}"
-                    degraded = False
-                    tse_ok = True
-                    self.metrics.inc("tse_routes")
-                except Exception:
-                    self.metrics.inc("tse_errors")
-            if not tse_ok:
-                route_source = "raw_degraded"
-                degraded = True
-                if not cfg.tse_enabled:
-                    route_reason = "tse_disabled"
-                elif self.tse is None:
-                    route_reason = "tse_unavailable"
-                elif cue is None:
-                    route_reason = "no_cue"
-                else:
-                    route_reason = "tse_failed"
-                self.metrics.inc("raw_routes")
-                self._submit_bss(
-                    utt.utt_id, clean_audio, utt.start_sample, end_sample
-                )
-
-        try:
-            asr_res = self.asr.transcribe(
-                route_audio, audio_start, audio_end, cfg.sample_rate
+            self._finalize_single_speaker(
+                utt,
+                track=track,
+                clean_audio=clean_audio,
+                audio_start=audio_start,
+                audio_end=audio_end,
+                speech_start=speech_start,
+                speech_end=speech_end,
+                end_sample=end_sample,
+                overlap_ratio=overlap_ratio,
+                events=events,
             )
-        except Exception:
-            self.metrics.inc("asr_errors")
+            return
+
+        self.metrics.inc("overlap_utterances")
+        active_set = self._build_active_speakers(
+            speech_start, speech_end, dominant_slot
+        )
+        job = _OverlapJob(
+            utt_id=utt.utt_id,
+            clean_audio=np.array(clean_audio, dtype=np.float32, copy=True),
+            audio_start=int(audio_start),
+            audio_end=int(audio_end),
+            start_sample=int(utt.start_sample),
+            end_sample=int(end_sample),
+            speech_start_sample=int(speech_start),
+            speech_end_sample=int(speech_end),
+            overlap_ratio=float(overlap_ratio),
+            active_set=active_set,
+            dominant_slot=dominant_slot,
+            recent_context=self._recent_context(),
+            deadline=time.monotonic() + cfg.overlap_join_timeout_ms / 1000.0,
+        )
+        if cfg.bss_async and self._scheduler is not None:
+            with self._overlap_cond:
+                self._overlap_pending += 1
+            # On rejection (queue full / closed) the scheduler invokes
+            # _on_overlap_job_dropped synchronously.
+            self._scheduler.submit(job)
+        else:
+            try:
+                job_events = self._run_overlap_job(job)
+            except Exception:
+                job_events = self._discard_events_for_job(
+                    job, "all_branches_failed"
+                )
+            events.extend(job_events)
+
+    def _finalize_single_speaker(
+        self,
+        utt: _Utterance,
+        *,
+        track: SpeakerTrack,
+        clean_audio: np.ndarray,
+        audio_start: int,
+        audio_end: int,
+        speech_start: int,
+        speech_end: int,
+        end_sample: int,
+        overlap_ratio: float,
+        events: List[object],
+    ) -> None:
+        cfg = self.config
+        self.metrics.inc("raw_routes")
+        task = self._asr_executor.submit(
+            clean_audio, audio_start, audio_end, kind="raw"
+        )
+        self.metrics.inc("asr_requests_raw")
+        outcome = self._asr_executor.wait(task, None)
+        if outcome.status == "error" or outcome.result is None:
+            if outcome.status == "error":
+                self.metrics.inc("asr_failures")
             self.metrics.inc("utterances_discarded")
             events.append(
                 UtteranceDiscardedEvent(
@@ -790,8 +1028,10 @@ class VoiceInputEngine:
                 )
             )
             return
+        asr_res: AsrResult = outcome.result
         raw_text = (asr_res.text or "").strip()
         if not raw_text:
+            self.metrics.inc("asr_empty_transcripts")
             self.metrics.inc("utterances_discarded")
             events.append(
                 UtteranceDiscardedEvent(
@@ -808,14 +1048,23 @@ class VoiceInputEngine:
             language=asr_res.language,
             context=self._recent_context(),
         )
-
-        decision = self.floor.decide(text, track.label, at_sample=end_sample)
-        identity_conf = float(track.identity_confidence) if track.speaker_id else 0.0
+        identity_conf = (
+            float(track.identity_confidence) if track.speaker_id else 0.0
+        )
+        speaker_id = track.label
         segment = SpeakerSegment(
-            speaker_id=track.label,
+            speaker_id=speaker_id,
             text=text,
             confidence=identity_conf,
-            source=route_source,
+            source="raw",
+            segment_id=f"{utt.utt_id}:{speaker_id}:raw",
+            fallback=False,
+            route_reason="single_speaker",
+            language=asr_res.language,
+            emotion=asr_res.emotion,
+            events=tuple(asr_res.events),
+            start_sample=int(audio_start),
+            end_sample=int(audio_end),
         )
         event = TurnFinalEvent(
             utt_id=utt.utt_id,
@@ -823,211 +1072,1250 @@ class VoiceInputEngine:
             end_sample=end_sample,
             speech_start_sample=speech_start,
             speech_end_sample=speech_end,
-            speaker_id=track.label,
+            speaker_id=speaker_id,
             identity_confidence=identity_conf,
             speaker_slot=int(track.slot),
             track_id=track.track_id,
-            overlap=bool(overlap),
+            overlap=False,
             overlap_ratio=float(overlap_ratio),
-            source=route_source,
+            source="raw",
             text=text,
             language=asr_res.language,
             emotion=asr_res.emotion,
             events=tuple(asr_res.events),
             revision=1,
-            degraded=bool(degraded),
-            trigger_dialogue=bool(decision.trigger),
-            floor_reason=decision.reason,
-            route_reason=route_reason,
+            degraded=False,
+            route_reason="single_speaker",
             segments=(segment,),
+            uncovered_speakers=(),
+            missing_branches=(),
         )
-        self.arbiter.register_final(event)
         events.append(event)
         self._remember_transcript(text)
         self.metrics.inc("utterances_finalized")
-        if overlap:
-            self.metrics.inc("overlap_utterances")
         if track.speaker_id:
             self.metrics.inc("identities_resolved")
         else:
             self.metrics.inc("identities_unknown")
 
     # ------------------------------------------------------------------
-    # Async BSS
+    # Overlap pipeline: known TSE -> residual -> BSS -> ASR convergence
     # ------------------------------------------------------------------
-    def _submit_bss(
-        self,
-        utt_id: str,
-        audio: np.ndarray,
-        start_sample: int,
-        end_sample: int,
-    ) -> bool:
+    def _tse_capability(self) -> TseCapability:
+        fn = getattr(self.tse, "capability", None)
+        if callable(fn):
+            try:
+                cap = fn()
+                if isinstance(cap, TseCapability) and cap.max_targets >= 1:
+                    return cap
+            except Exception:
+                pass
+        return TseCapability()
+
+    def _bss_capability(self) -> BssCapability:
+        fn = getattr(self.bss, "capability", None)
+        if callable(fn):
+            try:
+                cap = fn()
+                if isinstance(cap, BssCapability) and cap.max_sources >= 1:
+                    return cap
+            except Exception:
+                pass
+        return BssCapability()
+
+    def _validate_tse_output(
+        self, audio: object, *, expected_len: int
+    ) -> Optional[np.ndarray]:
+        if audio is None:
+            return None
+        try:
+            arr = np.asarray(audio, dtype=np.float32)
+        except Exception:
+            return None
+        if arr.ndim != 1 or arr.size == 0 or arr.size != expected_len:
+            return None
+        if not np.all(np.isfinite(arr)):
+            return None
+        if float(np.linalg.norm(arr)) <= 1e-8:
+            return None
+        return np.array(arr, dtype=np.float32, copy=True)
+
+    def _validate_bss_source(
+        self, src: object, *, expected_len: int
+    ) -> Optional[np.ndarray]:
+        raw = getattr(src, "audio", src)
+        if raw is None:
+            return None
+        try:
+            arr = np.asarray(raw, dtype=np.float32)
+        except Exception:
+            return None
+        if arr.ndim != 1 or arr.size == 0 or arr.size != expected_len:
+            return None
+        if not np.all(np.isfinite(arr)):
+            return None
+        if float(np.linalg.norm(arr)) <= 1e-8:
+            return None
+        return np.array(arr, dtype=np.float32, copy=True)
+
+    def _source_gate(self, audio: np.ndarray) -> bool:
         cfg = self.config
-        if not cfg.bss_enabled or self.bss is None or self._bss_queue is None:
+        arr = np.asarray(audio, dtype=np.float32)
+        if arr.ndim != 1 or arr.size == 0 or not np.all(np.isfinite(arr)):
             return False
-        job = _BssJob(
-            utt_id=utt_id,
-            audio=np.array(audio, dtype=np.float32, copy=True),
-            start_sample=int(start_sample),
-            end_sample=int(end_sample),
-            context=self._recent_context(),
+        if rms(arr) < cfg.source_min_rms:
+            return False
+        active_ms = audio_active_ms(
+            arr,
+            min_rms=cfg.source_min_rms,
+            sample_rate=cfg.sample_rate,
+            frame_ms=cfg.frame_ms,
         )
-        self.metrics.inc("bss_deferred_jobs")
-        if cfg.bss_async:
-            try:
-                self._bss_queue.put_nowait(job)
-            except queue.Full:
-                self.metrics.inc("bss_dropped_jobs")
-                return False
-            with self._bss_cond:
-                self._bss_pending += 1
-            self._ensure_bss_worker()
-            return True
-        with self._bss_cond:
-            self._bss_pending += 1
-        try:
-            result = self._run_bss_job(job)
-            self._bss_results.put(result)
-        finally:
-            with self._bss_cond:
-                self._bss_pending = max(0, self._bss_pending - 1)
-                self._bss_cond.notify_all()
-        return True
+        return active_ms >= cfg.source_min_ms
 
-    def _ensure_bss_worker(self) -> None:
-        if self._bss_worker is not None and self._bss_worker.is_alive():
-            return
-        self._bss_worker = threading.Thread(
-            target=self._bss_worker_loop,
-            name="rvi-bss-worker",
-            daemon=True,
-        )
-        self._bss_worker.start()
-
-    def _bss_worker_loop(self) -> None:
-        assert self._bss_queue is not None
-        while True:
-            job = self._bss_queue.get()
-            try:
-                if job is None:
-                    return
-                result = self._run_bss_job(job)
-                self._bss_results.put(result)
-            finally:
-                if job is not None:
-                    with self._bss_cond:
-                        self._bss_pending = max(0, self._bss_pending - 1)
-                        self._bss_cond.notify_all()
-                    self._bss_queue.task_done()
-                else:
-                    self._bss_queue.task_done()
-
-    def _run_bss_job(self, job: _BssJob) -> BssJobResult:
+    def _attribute_bss_source(
+        self, audio: np.ndarray, src: object
+    ) -> Tuple[Optional[str], float, float]:
         cfg = self.config
+        confidence = 0.0
+        quality = 0.0
         try:
-            assert self.bss is not None
-            sources = self.bss.separate(
-                job.audio.copy(),
-                sample_rate=cfg.sample_rate,
-                max_sources=cfg.bss_max_sources,
+            raw_conf = float(getattr(src, "confidence", 0.0) or 0.0)
+            if np.isfinite(raw_conf):
+                confidence = max(0.0, min(1.0, raw_conf))
+        except Exception:
+            pass
+        try:
+            raw_quality = float(getattr(src, "quality", 0.0) or 0.0)
+            if np.isfinite(raw_quality):
+                quality = max(0.0, raw_quality)
+        except Exception:
+            pass
+        if quality <= 0.0:
+            quality = confidence
+
+        embedding: Optional[np.ndarray] = None
+        raw_embedding = getattr(src, "embedding", None)
+        if raw_embedding is not None:
+            try:
+                cand = np.asarray(raw_embedding, dtype=np.float32)
+                if (
+                    cand.ndim == 1
+                    and cand.size > 0
+                    and np.all(np.isfinite(cand))
+                    and float(np.linalg.norm(cand)) > 1e-8
+                ):
+                    embedding = cand
+            except Exception:
+                embedding = None
+        if embedding is None and self.voiceprint is not None:
+            try:
+                cand = np.asarray(
+                    self.voiceprint.extract(audio.copy(), cfg.sample_rate),
+                    dtype=np.float32,
+                )
+                if (
+                    cand.ndim == 1
+                    and cand.size > 0
+                    and np.all(np.isfinite(cand))
+                    and float(np.linalg.norm(cand)) > 1e-8
+                ):
+                    embedding = cand
+            except Exception:
+                self.metrics.inc("voiceprint_errors")
+                embedding = None
+
+        matched_id: Optional[str] = None
+        matched_conf = 0.0
+        if embedding is not None and self.registry is not None:
+            try:
+                ident = self.registry.identify(embedding)
+                if ident.matched and ident.speaker_id:
+                    matched_id = ident.speaker_id
+                    matched_conf = float(ident.score)
+            except Exception:
+                self.metrics.inc("voiceprint_errors")
+        return matched_id, matched_conf, quality
+
+    def _await_overlap_asr(
+        self,
+        task: AsrTask,
+        deadline: float,
+        *,
+        speaker_id: str,
+        context: Tuple[str, ...],
+    ) -> Tuple[str, Optional[AsrResult], str]:
+        cfg = self.config
+        remaining_before = max(0.0, deadline - time.monotonic())
+        task_timeout_s = cfg.asr_task_timeout_ms / 1000.0
+        wait_s = min(task_timeout_s, remaining_before)
+        deadline_bounded = remaining_before <= task_timeout_s + 1e-9
+        outcome = self._asr_executor.wait(task, wait_s)
+        if outcome.status == "ok":
+            res = outcome.result
+            if res is None:
+                self.metrics.inc("asr_empty_transcripts")
+                return "empty", None, ""
+            text = (res.text or "").strip()
+            if not text:
+                self.metrics.inc("asr_empty_transcripts")
+                return "empty", res, ""
+            corrected = self._correct_transcript(
+                text,
+                speaker_id=speaker_id,
+                language=res.language,
+                context=context,
             )
-            source_list = list(sources or [])[: cfg.bss_max_sources]
-            segments: List[SpeakerSegment] = []
-            for i, src in enumerate(source_list):
-                src_audio = np.asarray(
-                    getattr(src, "audio", src), dtype=np.float32
+            return "ok", res, corrected
+        if outcome.status == "timeout":
+            self.metrics.inc("asr_timeouts")
+            self.metrics.inc("overlap_branch_timeouts")
+            if deadline_bounded or time.monotonic() >= deadline - 1e-6:
+                return "timeout_deadline", None, ""
+            return "timeout", None, ""
+        if outcome.status == "error":
+            self.metrics.inc("asr_failures")
+            return "error", None, ""
+        return "cancelled", None, ""
+
+    @staticmethod
+    def _ordered_missing(missing: Set[str]) -> Tuple[str, ...]:
+        return tuple(name for name in ("tse", "bss", "asr") if name in missing)
+
+    @staticmethod
+    def _primary_ref(active: ActiveSpeakerSet) -> Optional[SpeakerRef]:
+        refs = list(active.speakers)
+        for ref in refs:
+            if ref.is_dominant:
+                return ref
+        return refs[0] if refs else None
+
+    def _dominant_label(self, job: _OverlapJob) -> str:
+        slot = job.dominant_slot if job.dominant_slot is not None else 0
+        track = self.tracks.get(slot)
+        if track is not None:
+            return track.label
+        return f"unknown_{int(slot) + 1}"
+
+    def _speaker_known(self, speaker_id: str) -> bool:
+        if self.registry is None:
+            return False
+        try:
+            return speaker_id in self.registry
+        except Exception:
+            return False
+
+    def _run_overlap_job(self, job: _OverlapJob) -> List[object]:
+        cfg = self.config
+        sr = cfg.sample_rate
+        clean = job.clean_audio
+        clean_rms = rms(clean)
+        active = job.active_set
+        refs = list(active.speakers)
+        deadline = job.deadline
+        missing: Set[str] = set()
+        degraded_branch = False
+        join_timeout = False
+
+        def remaining() -> float:
+            return max(0.0, deadline - time.monotonic())
+
+        def add_missing(name: str) -> None:
+            missing.add(name)
+
+        known_refs = [
+            ref
+            for ref in refs
+            if ref.voiceprint_confirmed and ref.speaker_id
+        ]
+        known_with_cue = [ref for ref in known_refs if ref.cue is not None]
+        known_no_cue = [ref for ref in known_refs if ref.cue is None]
+        for _ in known_no_cue:
+            self.metrics.inc("tse_targets_skipped_no_cue")
+
+        tse_target_results: List[Tuple[str, TseTargetResult]] = []
+
+        # ---- Stage 1: per-known-speaker TSE (serial) ----------------------
+        tse_candidates: List[_TseCandidate] = []
+        tse_submitted_ids: Set[str] = set()
+        tse_submitted_count = 0
+        for ref in known_no_cue:
+            tse_target_results.append(
+                (
+                    ref.key,
+                    TseTargetResult(speaker_key=ref.key, error="no_cue"),
                 )
-                if src_audio.ndim != 1 or src_audio.size == 0:
-                    raise ValueError("BSS source must be non-empty mono 1-D audio")
-                if not np.all(np.isfinite(src_audio)):
-                    raise ValueError("BSS source contains non-finite samples")
-                speaker_id = f"unknown_bss_{i + 1}"
-                confidence = 0.0
-                if self.voiceprint is not None and self.registry is not None:
-                    try:
-                        embedding = self.voiceprint.extract(
-                            src_audio, cfg.sample_rate
+            )
+        if cfg.tse_enabled and self.tse is not None:
+            cap = self._tse_capability()
+            effective_max = min(cfg.tse_max_targets, max(1, cap.max_targets))
+            planned = known_with_cue[:effective_max]
+            not_planned = known_with_cue[effective_max:]
+            if not_planned:
+                add_missing("tse")
+                degraded_branch = True
+                for ref in not_planned:
+                    tse_target_results.append(
+                        (
+                            ref.key,
+                            TseTargetResult(
+                                speaker_key=ref.key, error="not_requested"
+                            ),
                         )
-                        ident = self.registry.identify(embedding)
-                        if ident.matched and ident.speaker_id:
-                            speaker_id = ident.speaker_id
-                            confidence = float(ident.score)
-                    except Exception:
-                        self.metrics.inc("voiceprint_errors")
-                asr_res = self.asr.transcribe(
-                    src_audio,
-                    int(job.start_sample),
-                    int(job.end_sample),
-                    cfg.sample_rate,
-                )
-                raw_text = (asr_res.text or "").strip()
-                if not raw_text:
+                    )
+            for ref in planned:
+                if remaining() <= 0.0:
+                    join_timeout = True
+                    add_missing("tse")
+                    degraded_branch = True
+                    tse_target_results.append(
+                        (
+                            ref.key,
+                            TseTargetResult(
+                                speaker_key=ref.key, error="timeout"
+                            ),
+                        )
+                    )
                     continue
-                text = self._correct_transcript(
-                    raw_text,
-                    speaker_id=speaker_id,
-                    language=asr_res.language,
-                    context=job.context,
+                self.metrics.inc("tse_targets_requested")
+                timeout_s = min(
+                    cfg.tse_target_timeout_ms / 1000.0, remaining()
                 )
-                segments.append(
+
+                def _on_late() -> None:
+                    self.metrics.inc("late_branch_results_dropped")
+
+                try:
+                    raw = call_with_timeout(
+                        lambda ref=ref: self.tse.extract(
+                            clean.copy(), ref.cue.copy(), sr
+                        ),
+                        timeout_s,
+                        on_late=_on_late,
+                    )
+                except Exception:
+                    self.metrics.inc("tse_target_failures")
+                    self.metrics.inc("tse_errors")
+                    add_missing("tse")
+                    degraded_branch = True
+                    tse_target_results.append(
+                        (
+                            ref.key,
+                            TseTargetResult(speaker_key=ref.key, error="failed"),
+                        )
+                    )
+                    continue
+                if raw is TIMEOUT:
+                    self.metrics.inc("tse_target_failures")
+                    self.metrics.inc("overlap_branch_timeouts")
+                    add_missing("tse")
+                    degraded_branch = True
+                    if remaining() <= 1e-6:
+                        join_timeout = True
+                    tse_target_results.append(
+                        (
+                            ref.key,
+                            TseTargetResult(speaker_key=ref.key, error="timeout"),
+                        )
+                    )
+                    continue
+
+                if isinstance(raw, TseTargetResult):
+                    score = 1.0
+                    try:
+                        score = float(raw.score)
+                    except Exception:
+                        score = 0.0
+                    if not np.isfinite(score):
+                        score = 0.0
+                    if raw.error is not None:
+                        result = TseTargetResult(
+                            speaker_key=ref.key,
+                            audio=raw.audio,
+                            score=score,
+                            cancel_gain=raw.cancel_gain,
+                            error=str(raw.error),
+                        )
+                    else:
+                        audio = self._validate_tse_output(
+                            raw.audio, expected_len=clean.size
+                        )
+                        if audio is None:
+                            result = TseTargetResult(
+                                speaker_key=ref.key,
+                                score=score,
+                                cancel_gain=raw.cancel_gain,
+                                error="invalid",
+                            )
+                        else:
+                            result = TseTargetResult(
+                                speaker_key=ref.key,
+                                audio=audio,
+                                score=score,
+                                cancel_gain=raw.cancel_gain,
+                                error=None,
+                            )
+                else:
+                    audio = self._validate_tse_output(
+                        raw, expected_len=clean.size
+                    )
+                    if audio is None:
+                        result = TseTargetResult(
+                            speaker_key=ref.key, error="invalid"
+                        )
+                    else:
+                        result = TseTargetResult(
+                            speaker_key=ref.key,
+                            audio=audio,
+                            score=1.0,
+                            cancel_gain=None,
+                            error=None,
+                        )
+
+                if result.error is not None:
+                    self.metrics.inc("tse_target_failures")
+                    add_missing("tse")
+                    degraded_branch = True
+                    tse_target_results.append((ref.key, result))
+                    continue
+
+                self.metrics.inc("tse_targets_succeeded")
+                if float(result.score) < cfg.tse_residual_min_score:
+                    self.metrics.inc("tse_quality_rejected")
+                assert result.audio is not None
+                tse_target_results.append((ref.key, result))
+                if not self._source_gate(result.audio):
+                    self.metrics.inc("source_gated")
+                    continue
+                task = self._asr_executor.submit(
+                    result.audio,
+                    job.audio_start,
+                    job.audio_end,
+                    kind="tse",
+                )
+                self.metrics.inc("asr_requests_tse")
+                self.metrics.inc("tse_outputs_submitted_to_asr")
+                tse_candidates.append(_TseCandidate(ref=ref, task=task))
+                tse_submitted_ids.add(str(ref.speaker_id))
+                tse_submitted_count += 1
+        else:
+            if known_with_cue:
+                add_missing("tse")
+                degraded_branch = True
+                for ref in known_with_cue:
+                    tse_target_results.append(
+                        (
+                            ref.key,
+                            TseTargetResult(
+                                speaker_key=ref.key, error="tse_disabled"
+                            ),
+                        )
+                    )
+
+        # ---- Stage 2: residual construction -------------------------------
+        residual_result = self._residual_builder.build(
+            clean, tse_target_results
+        )
+        if residual_result.canceled_keys:
+            self.metrics.inc(
+                "tse_residual_targets_subtracted",
+                len(residual_result.canceled_keys),
+            )
+        if residual_result.skipped_keys:
+            self.metrics.inc(
+                "tse_residual_cancel_skipped",
+                len(residual_result.skipped_keys),
+            )
+        self.metrics.set("residual_rms", float(residual_result.rms))
+        self.metrics.set(
+            "residual_energy_ratio",
+            float(residual_result.rms / clean_rms)
+            if clean_rms > 1e-12
+            else 0.0,
+        )
+
+        # ---- Stage 3: residual-only BSS -----------------------------------
+        bss_candidates: List[_BssCandidate] = []
+        bss_submitted_count = 0
+        if residual_result.valid:
+            needed_bss = max(
+                0, active.detected - len(tse_submitted_ids)
+            )
+            if cfg.bss_enabled and self.bss is not None:
+                if remaining() <= 0.0:
+                    join_timeout = True
+                    if needed_bss > 0:
+                        add_missing("bss")
+                        degraded_branch = True
+                else:
+                    cap = self._bss_capability()
+                    remaining_budget = max(
+                        1,
+                        cfg.overlap_max_speakers - len(tse_submitted_ids),
+                    )
+                    requested = min(
+                        cfg.bss_max_sources,
+                        max(1, cap.max_sources),
+                        remaining_budget,
+                    )
+                    self.metrics.inc("bss_jobs")
+                    self.metrics.inc("bss_input_is_residual")
+
+                    def _on_bss_late() -> None:
+                        self.metrics.inc("late_branch_results_dropped")
+
+                    timeout_s = remaining()
+                    try:
+                        raw_sources = call_with_timeout(
+                            lambda: self.bss.separate(
+                                residual_result.residual.copy(),
+                                sample_rate=sr,
+                                max_sources=requested,
+                            ),
+                            timeout_s,
+                            on_late=_on_bss_late,
+                        )
+                    except Exception:
+                        self.metrics.inc("bss_failed_jobs")
+                        add_missing("bss")
+                        degraded_branch = True
+                        raw_sources = []
+                    else:
+                        if raw_sources is TIMEOUT:
+                            self.metrics.inc("bss_failed_jobs")
+                            self.metrics.inc("overlap_branch_timeouts")
+                            add_missing("bss")
+                            degraded_branch = True
+                            if remaining() <= 1e-6:
+                                join_timeout = True
+                            raw_sources = []
+                    if isinstance(raw_sources, (BssSource, np.ndarray)):
+                        source_list = [raw_sources]
+                    else:
+                        try:
+                            source_list = list(raw_sources or [])
+                        except TypeError:
+                            source_list = []
+                    source_list = source_list[:requested]
+                    self.metrics.inc("bss_sources_returned", len(source_list))
+                    for idx, src in enumerate(source_list):
+                        audio = self._validate_bss_source(
+                            src, expected_len=clean.size
+                        )
+                        if audio is None:
+                            self.metrics.inc("bss_source_failures")
+                            continue
+                        if not self._source_gate(audio):
+                            self.metrics.inc("source_gated")
+                            continue
+                        matched_id, matched_conf, quality = (
+                            self._attribute_bss_source(audio, src)
+                        )
+                        task = self._asr_executor.submit(
+                            audio,
+                            job.audio_start,
+                            job.audio_end,
+                            kind="bss",
+                        )
+                        self.metrics.inc("asr_requests_bss")
+                        source_id = str(
+                            getattr(src, "source_id", "") or f"bss-{idx}"
+                        )
+                        bss_candidates.append(
+                            _BssCandidate(
+                                index=idx + 1,
+                                source_id=source_id,
+                                matched_speaker_id=matched_id,
+                                confidence=matched_conf,
+                                quality=quality,
+                                task=task,
+                            )
+                        )
+                        bss_submitted_count += 1
+                    if (
+                        bss_submitted_count + len(tse_submitted_ids)
+                        < active.detected
+                    ):
+                        add_missing("bss")
+                        degraded_branch = True
+            else:
+                if needed_bss > 0:
+                    add_missing("bss")
+                    degraded_branch = True
+        else:
+            self.metrics.inc("residual_empty")
+            self.metrics.inc("bss_skipped_residual_empty")
+
+        # ---- Stage 4: RAW fallback only when no separated candidate ------
+        raw_candidate: Optional[_RawCandidate] = None
+        raw_fallback_used = False
+        if not tse_candidates and not bss_candidates:
+            raw_fallback_used = True
+            self.metrics.inc("raw_fallbacks")
+            self.metrics.inc("raw_routes")
+            raw_task = self._asr_executor.submit(
+                clean, job.audio_start, job.audio_end, kind="raw"
+            )
+            self.metrics.inc("asr_requests_raw")
+            raw_candidate = _RawCandidate(task=raw_task)
+
+        # ---- Stage 5: converge all branch ASR tasks -----------------------
+        candidate_segments: List[SpeakerSegment] = []
+        tse_segment_speakers: Set[str] = set()
+
+        for cand in tse_candidates:
+            ref = cand.ref
+            sid = str(ref.speaker_id or ref.display_id)
+            status, res, text = self._await_overlap_asr(
+                cand.task,
+                deadline,
+                speaker_id=sid,
+                context=job.recent_context,
+            )
+            if status in ("error", "timeout", "timeout_deadline"):
+                add_missing("asr")
+                degraded_branch = True
+                if status == "timeout_deadline":
+                    join_timeout = True
+            if status != "ok" or not text or res is None:
+                continue
+            if sid in tse_segment_speakers:
+                continue
+            tse_segment_speakers.add(sid)
+            candidate_segments.append(
+                SpeakerSegment(
+                    speaker_id=sid,
+                    text=text,
+                    confidence=float(ref.identity_confidence),
+                    source="tse",
+                    segment_id=f"{job.utt_id}:{sid}:tse",
+                    fallback=False,
+                    route_reason=f"overlap_tse_{ref.cue_source}",
+                    language=res.language,
+                    emotion=res.emotion,
+                    events=tuple(res.events),
+                    start_sample=int(job.audio_start),
+                    end_sample=int(job.audio_end),
+                )
+            )
+
+        bss_results: List[
+            Tuple[_BssCandidate, str, str, Optional[AsrResult], str]
+        ] = []
+        for cand in bss_candidates:
+            if cand.matched_speaker_id:
+                sid = cand.matched_speaker_id
+            else:
+                sid = f"unknown_bss_{cand.index}"
+            status, res, text = self._await_overlap_asr(
+                cand.task,
+                deadline,
+                speaker_id=sid,
+                context=job.recent_context,
+            )
+            if status in ("error", "timeout", "timeout_deadline"):
+                add_missing("asr")
+                degraded_branch = True
+                if status == "timeout_deadline":
+                    join_timeout = True
+            bss_results.append(
+                (
+                    cand,
+                    sid,
+                    status,
+                    res,
+                    text if status == "ok" and text else "",
+                )
+            )
+
+        known_groups: Dict[str, List[Tuple[_BssCandidate, str, AsrResult, str]]] = {}
+        unknown_groups: List[Tuple[_BssCandidate, AsrResult, str]] = []
+        for cand, sid, status, res, text in bss_results:
+            if cand.matched_speaker_id and cand.matched_speaker_id in tse_segment_speakers:
+                self.metrics.inc("bss_known_leakage")
+                continue
+            if cand.matched_speaker_id:
+                if res is not None:
+                    known_groups.setdefault(cand.matched_speaker_id, []).append(
+                        (cand, status, res, text)
+                    )
+                else:
+                    known_groups.setdefault(cand.matched_speaker_id, [])
+            else:
+                if status == "ok" and text and res is not None:
+                    unknown_groups.append((cand, res, text))
+
+        for sid, group in known_groups.items():
+            ordered = sorted(
+                group,
+                key=lambda item: (
+                    -float(item[0].confidence),
+                    -float(item[0].quality),
+                    int(item[0].index),
+                ),
+            )
+            chosen = None
+            for item in ordered:
+                if item[1] == "ok" and item[3]:
+                    chosen = item
+                    break
+            if chosen is None:
+                # No ASR text: all sources still hit the same speaker.
+                if len(group) > 1:
+                    self.metrics.inc(
+                        "bss_duplicate_speakers", len(group) - 1
+                    )
+                continue
+            chosen_cand, _, chosen_res, chosen_text = chosen
+            for item in group:
+                if item[0] is not chosen_cand:
+                    self.metrics.inc("bss_duplicate_speakers")
+            self.metrics.inc("bss_recovered_known")
+            candidate_segments.append(
+                SpeakerSegment(
+                    speaker_id=sid,
+                    text=chosen_text,
+                    confidence=float(chosen_cand.confidence),
+                    source="bss",
+                    segment_id=f"{job.utt_id}:{sid}:bss",
+                    fallback=True,
+                    route_reason="bss_residual_recovery",
+                    language=chosen_res.language,
+                    emotion=chosen_res.emotion,
+                    events=tuple(chosen_res.events),
+                    start_sample=int(job.audio_start),
+                    end_sample=int(job.audio_end),
+                )
+            )
+
+        unknown_groups.sort(key=lambda item: item[0].index)
+        for cand, res, text in unknown_groups:
+            sid = f"unknown_bss_{cand.index}"
+            candidate_segments.append(
+                SpeakerSegment(
+                    speaker_id=sid,
+                    text=text,
+                    confidence=0.0,
+                    source="bss",
+                    segment_id=f"{job.utt_id}:{sid}:bss",
+                    fallback=False,
+                    route_reason="bss_residual_unknown",
+                    language=res.language,
+                    emotion=res.emotion,
+                    events=tuple(res.events),
+                    start_sample=int(job.audio_start),
+                    end_sample=int(job.audio_end),
+                )
+            )
+
+        primary_ref = self._primary_ref(active)
+        if raw_candidate is not None:
+            if primary_ref is not None:
+                raw_sid = primary_ref.display_id
+                raw_conf = (
+                    float(primary_ref.identity_confidence)
+                    if primary_ref.voiceprint_confirmed
+                    else 0.0
+                )
+            else:
+                raw_sid = self._dominant_label(job)
+                raw_conf = 0.0
+            status, res, text = self._await_overlap_asr(
+                raw_candidate.task,
+                deadline,
+                speaker_id=raw_sid,
+                context=job.recent_context,
+            )
+            if status in ("error", "timeout", "timeout_deadline"):
+                add_missing("asr")
+                degraded_branch = True
+                if status == "timeout_deadline":
+                    join_timeout = True
+            if status == "ok" and text and res is not None:
+                candidate_segments.append(
                     SpeakerSegment(
-                        speaker_id=speaker_id,
+                        speaker_id=raw_sid,
                         text=text,
-                        confidence=confidence,
-                        source="bss",
+                        confidence=raw_conf,
+                        source="raw",
+                        segment_id=f"{job.utt_id}:{raw_sid}:raw",
+                        fallback=True,
+                        route_reason="raw_fallback",
+                        language=res.language,
+                        emotion=res.emotion,
+                        events=tuple(res.events),
+                        start_sample=int(job.audio_start),
+                        end_sample=int(job.audio_end),
                     )
                 )
-            return BssJobResult(
-                utt_id=job.utt_id, segments=tuple(segments), error=None
-            )
-        except Exception as exc:
-            return BssJobResult(
-                utt_id=job.utt_id,
-                segments=(),
-                error=str(exc) or exc.__class__.__name__,
+
+        # ---- Stage 6: coverage mapping and deterministic segment order ----
+        ref_by_speaker: Dict[str, SpeakerRef] = {
+            ref.speaker_id: ref
+            for ref in refs
+            if ref.voiceprint_confirmed and ref.speaker_id
+        }
+        seg_slot: Dict[str, int] = {}
+        covered_slots: Set[int] = set()
+        for seg in candidate_segments:
+            if seg.source == "tse":
+                ref = ref_by_speaker.get(seg.speaker_id)
+                if ref is not None:
+                    seg_slot[seg.segment_id] = ref.slot
+                    covered_slots.add(ref.slot)
+            elif seg.source == "bss" and seg.speaker_id in ref_by_speaker:
+                ref = ref_by_speaker[seg.speaker_id]
+                seg_slot[seg.segment_id] = ref.slot
+                covered_slots.add(ref.slot)
+        remaining_refs = [
+            ref for ref in refs if ref.slot not in covered_slots
+        ]
+        for seg in candidate_segments:
+            if seg.source == "bss" and seg.segment_id not in seg_slot:
+                if remaining_refs:
+                    ref = remaining_refs.pop(0)
+                    seg_slot[seg.segment_id] = ref.slot
+                    covered_slots.add(ref.slot)
+        for seg in candidate_segments:
+            if seg.source == "raw":
+                ref = primary_ref
+                if ref is not None:
+                    seg_slot[seg.segment_id] = ref.slot
+                    covered_slots.add(ref.slot)
+
+        def _segment_sort_key(seg: SpeakerSegment) -> Tuple:
+            priority = {"tse": 0, "bss": 1, "raw": 2}.get(seg.source, 3)
+            if seg.speaker_id.startswith("unknown_bss_"):
+                suffix = seg.speaker_id.rsplit("_", 1)[-1]
+                idx = int(suffix) if suffix.isdigit() else 10**6
+                return (1, idx, priority, seg.segment_id)
+            slot = seg_slot.get(seg.segment_id)
+            return (
+                0,
+                int(slot) if slot is not None else 10**6,
+                priority,
+                seg.speaker_id,
             )
 
-    def _drain_bss_results(self) -> List[object]:
-        events: List[object] = []
-        while True:
-            try:
-                result = self._bss_results.get_nowait()
-            except queue.Empty:
-                break
-            if result.error is not None:
-                self.metrics.inc("bss_failed_jobs")
-                continue
-            if not result.segments:
-                self.metrics.inc("bss_revisions_suppressed")
-                continue
-            if self.arbiter.canonical_of(result.utt_id) is None:
-                # Primary ASR failed/discarded; a late BSS result has nothing
-                # to revise.
-                continue
-            try:
-                revision = self.arbiter.build_revision(
-                    result.utt_id, result.segments, source="bss"
+        segments = sorted(candidate_segments, key=_segment_sort_key)
+        uncovered, covered_count, coverage_ratio = self._record_overlap_coverage(
+            active, segments, seg_slot
+        )
+        missing_tuple = self._ordered_missing(missing)
+        if not segments:
+            reason_discard = (
+                "overlap_join_timeout" if join_timeout else "all_branches_failed"
+            )
+            self.metrics.inc("utterances_discarded")
+            return [
+                UtteranceDiscardedEvent(
+                    utt_id=job.utt_id,
+                    start_sample=job.start_sample,
+                    end_sample=job.end_sample,
+                    reason=reason_discard,
                 )
-            except KeyError:
-                continue
-            if revision is None:
-                self.metrics.inc("bss_revisions_suppressed")
+            ]
+
+        degraded = bool(
+            degraded_branch
+            or join_timeout
+            or missing_tuple
+            or uncovered
+            or raw_fallback_used
+        )
+        primary = segments[0]
+        has_tse = any(seg.source == "tse" for seg in segments)
+        has_bss = any(seg.source == "bss" for seg in segments)
+        has_raw = any(seg.source == "raw" for seg in segments)
+        if join_timeout:
+            top_source = primary.source if len(segments) == 1 else "mixed"
+            top_route_reason = "overlap_join_timeout"
+        elif len(segments) == 1:
+            top_source = primary.source
+            top_route_reason = primary.route_reason
+        else:
+            top_source = "mixed"
+            if has_tse and has_bss:
+                top_route_reason = "overlap_tse_residual_bss"
+            elif has_tse:
+                top_route_reason = "overlap_tse"
+            elif has_bss:
+                top_route_reason = "overlap_residual_bss"
+            elif has_raw:
+                top_route_reason = "raw_fallback"
             else:
-                self.metrics.inc("bss_revisions_emitted")
-                events.append(revision)
+                top_route_reason = primary.route_reason
+
+        speaker_slot: Optional[int] = None
+        track_id: Optional[str] = None
+        if primary.source == "tse":
+            ref = ref_by_speaker.get(primary.speaker_id)
+            if ref is not None:
+                speaker_slot = ref.slot
+                track_id = ref.track_id
+        elif primary.source == "bss":
+            ref = ref_by_speaker.get(primary.speaker_id)
+            if ref is not None:
+                speaker_slot = ref.slot
+                track_id = ref.track_id
+            else:
+                slot = seg_slot.get(primary.segment_id)
+                speaker_slot = slot
+                if slot is not None:
+                    track = self.tracks.get(slot)
+                    track_id = track.track_id if track is not None else None
+        else:
+            slot = seg_slot.get(primary.segment_id)
+            speaker_slot = slot
+            if primary_ref is not None and (
+                slot is None or primary_ref.slot == slot
+            ):
+                speaker_slot = primary_ref.slot
+                track_id = primary_ref.track_id
+            elif slot is not None:
+                track = self.tracks.get(slot)
+                track_id = track.track_id if track is not None else None
+
+        event = TurnFinalEvent(
+            utt_id=job.utt_id,
+            start_sample=job.start_sample,
+            end_sample=job.end_sample,
+            speech_start_sample=job.speech_start_sample,
+            speech_end_sample=job.speech_end_sample,
+            speaker_id=primary.speaker_id,
+            overlap=True,
+            source=top_source,
+            text=primary.text,
+            identity_confidence=float(primary.confidence),
+            speaker_slot=speaker_slot,
+            track_id=track_id,
+            overlap_ratio=float(job.overlap_ratio),
+            language=primary.language,
+            emotion=primary.emotion,
+            events=tuple(primary.events),
+            revision=1,
+            degraded=degraded,
+            route_reason=top_route_reason,
+            segments=tuple(segments),
+            uncovered_speakers=uncovered,
+            missing_branches=missing_tuple,
+        )
+        tse_segment_count = sum(1 for seg in segments if seg.source == "tse")
+        bss_segment_count = sum(1 for seg in segments if seg.source == "bss")
+        if tse_segment_count:
+            self.metrics.inc("tse_routes", tse_segment_count)
+        if bss_segment_count:
+            self.metrics.inc("bss_routes", bss_segment_count)
+        for seg in segments:
+            if self._speaker_known(seg.speaker_id):
+                self.metrics.inc("identities_resolved")
+            else:
+                self.metrics.inc("identities_unknown")
+        self._remember_overlap_transcripts([seg.text for seg in segments])
+        self.metrics.inc("utterances_finalized")
+        return [event]
+
+    def _record_overlap_coverage(
+        self,
+        active: ActiveSpeakerSet,
+        segments: Sequence[SpeakerSegment],
+        seg_slot: Dict[str, int],
+    ) -> Tuple[Tuple[str, ...], int, float]:
+        refs = list(active.speakers)
+        covered_slots = set(seg_slot.values())
+        uncovered_list = [
+            ref.display_id for ref in refs if ref.slot not in covered_slots
+        ]
+        uncovered = tuple(dict.fromkeys(uncovered_list))
+        covered_count = sum(1 for ref in refs if ref.slot in covered_slots)
+        detected = int(active.detected)
+        if detected > 0:
+            ratio = float(covered_count) / float(detected)
+        else:
+            ratio = 1.0 if segments else 0.0
+        self.metrics.inc("overlap_speakers_detected", detected)
+        self.metrics.inc("overlap_speakers_known", active.known_count)
+        self.metrics.inc("overlap_speakers_covered", covered_count)
+        self.metrics.inc("uncovered_speakers", len(uncovered))
+        self.metrics.set("coverage_ratio", ratio)
+        self.metrics.inc("overlap_segments_emitted", len(segments))
+        return uncovered, covered_count, ratio
+
+    def _discard_events_for_job(
+        self, job: _OverlapJob, reason: str
+    ) -> List[object]:
+        self.metrics.inc("utterances_discarded")
+        self._record_overlap_coverage(job.active_set, [], {})
+        return [
+            UtteranceDiscardedEvent(
+                utt_id=job.utt_id,
+                start_sample=job.start_sample,
+                end_sample=job.end_sample,
+                reason=reason,
+            )
+        ]
+
+    def _record_dropped_discard_coverage(self, job: _OverlapJob) -> None:
+        self._record_overlap_coverage(job.active_set, [], {})
+
+    # ------------------------------------------------------------------
+    # Async overlap scheduling / dropped branch fallback
+    # ------------------------------------------------------------------
+    def _finish_overlap_pending(self) -> None:
+        with self._overlap_cond:
+            self._overlap_pending = max(0, self._overlap_pending - 1)
+            self._overlap_cond.notify_all()
+
+    def _overlap_worker(self, job: _OverlapJob) -> None:
+        try:
+            events = self._run_overlap_job(job)
+        except Exception:
+            events = self._discard_events_for_job(
+                job, "all_branches_failed"
+            )
+        with self._overlap_cond:
+            closing = self._closing_no_wait or self._closed
+            if not closing:
+                self._overlap_results.append(events)
+            self._overlap_pending = max(0, self._overlap_pending - 1)
+            self._overlap_cond.notify_all()
+
+    def _drain_overlap_results(self) -> List[object]:
+        events: List[object] = []
+        with self._overlap_cond:
+            while self._overlap_results:
+                events.extend(self._overlap_results.popleft())
         return events
 
-    def _stop_bss_worker(self, wait: bool) -> None:
-        if self._bss_worker is None or self._bss_queue is None:
+    def _on_overlap_job_dropped(self, job: _OverlapJob) -> None:
+        self.metrics.inc("branch_dropped_jobs")
+        self.metrics.inc("bss_dropped_jobs")
+        with self._overlap_cond:
+            closing = self._closing_no_wait or self._closed
+        if closing:
+            self._finish_overlap_pending()
             return
-        if self._bss_worker.is_alive():
-            try:
-                self._bss_queue.put(None, timeout=1.0)
-            except queue.Full:
-                return
-            if wait:
-                self._bss_worker.join(timeout=5.0)
-        self._bss_worker = None
+        try:
+            task = self._asr_executor.submit(
+                job.clean_audio,
+                job.audio_start,
+                job.audio_end,
+                kind="raw",
+            )
+        except Exception:
+            self._finish_overlap_pending()
+            with self._overlap_cond:
+                if not (self._closing_no_wait or self._closed):
+                    self._overlap_results.append(
+                        self._discard_events_for_job(
+                            job, "all_branches_failed"
+                        )
+                    )
+                    self._overlap_cond.notify_all()
+            return
+        self.metrics.inc("raw_fallbacks")
+        self.metrics.inc("raw_routes")
+        self.metrics.inc("asr_requests_raw")
+        record = _DroppedOverlap(
+            job=job, task=task, deadline=job.deadline
+        )
+        with self._overlap_cond:
+            self._dropped_jobs.append(record)
+
+    def _build_dropped_overlap_event(
+        self,
+        rec: _DroppedOverlap,
+        res: AsrResult,
+        raw_text: str,
+    ) -> TurnFinalEvent:
+        cfg = self.config
+        job = rec.job
+        active = job.active_set
+        primary_ref = self._primary_ref(active)
+        if primary_ref is not None:
+            speaker_id = primary_ref.display_id
+            confidence = (
+                float(primary_ref.identity_confidence)
+                if primary_ref.voiceprint_confirmed
+                else 0.0
+            )
+            speaker_slot = primary_ref.slot
+            track_id = primary_ref.track_id
+        else:
+            speaker_id = self._dominant_label(job)
+            confidence = 0.0
+            speaker_slot = (
+                job.dominant_slot if job.dominant_slot is not None else 0
+            )
+            track = self.tracks.get(speaker_slot)
+            track_id = track.track_id if track is not None else None
+        text = self._correct_transcript(
+            raw_text,
+            speaker_id=speaker_id,
+            language=res.language,
+            context=job.recent_context,
+        )
+        segment = SpeakerSegment(
+            speaker_id=speaker_id,
+            text=text,
+            confidence=confidence,
+            source="raw",
+            segment_id=f"{job.utt_id}:{speaker_id}:raw",
+            fallback=True,
+            route_reason="overlap_branch_dropped",
+            language=res.language,
+            emotion=res.emotion,
+            events=tuple(res.events),
+            start_sample=int(job.audio_start),
+            end_sample=int(job.audio_end),
+        )
+        seg_slot: Dict[str, int] = {}
+        if primary_ref is not None:
+            seg_slot[segment.segment_id] = primary_ref.slot
+        uncovered, _, _ = self._record_overlap_coverage(
+            active, [segment], seg_slot
+        )
+        missing: Set[str] = set()
+        if (
+            cfg.tse_enabled
+            and self.tse is not None
+            and any(
+                ref.voiceprint_confirmed and ref.cue is not None
+                for ref in active.speakers
+            )
+        ):
+            missing.add("tse")
+        if cfg.bss_enabled and self.bss is not None:
+            missing.add("bss")
+        missing_tuple = self._ordered_missing(missing)
+        event = TurnFinalEvent(
+            utt_id=job.utt_id,
+            start_sample=job.start_sample,
+            end_sample=job.end_sample,
+            speech_start_sample=job.speech_start_sample,
+            speech_end_sample=job.speech_end_sample,
+            speaker_id=speaker_id,
+            overlap=True,
+            source="raw",
+            text=text,
+            identity_confidence=confidence,
+            speaker_slot=speaker_slot,
+            track_id=track_id,
+            overlap_ratio=float(job.overlap_ratio),
+            language=res.language,
+            emotion=res.emotion,
+            events=tuple(res.events),
+            revision=1,
+            degraded=True,
+            route_reason="overlap_branch_dropped",
+            segments=(segment,),
+            uncovered_speakers=uncovered,
+            missing_branches=missing_tuple,
+        )
+        if self._speaker_known(speaker_id):
+            self.metrics.inc("identities_resolved")
+        else:
+            self.metrics.inc("identities_unknown")
+        self._remember_overlap_transcripts([text])
+        self.metrics.inc("utterances_finalized")
+        return event
+
+    def _poll_dropped_jobs(self) -> List[object]:
+        events: List[object] = []
+        with self._overlap_cond:
+            records = list(self._dropped_jobs)
+            self._dropped_jobs.clear()
+        keep: List[_DroppedOverlap] = []
+        for rec in records:
+            task = rec.task
+            with task._lock:
+                done = task.done.is_set()
+            if done:
+                outcome = self._asr_executor.wait(task, 0.0)
+                if outcome.status == "cancelled":
+                    self._finish_overlap_pending()
+                    continue
+                if outcome.status == "error" or outcome.result is None:
+                    if outcome.status == "error":
+                        self.metrics.inc("asr_failures")
+                    self.metrics.inc("utterances_discarded")
+                    self._record_dropped_discard_coverage(rec.job)
+                    events.append(
+                        UtteranceDiscardedEvent(
+                            utt_id=rec.job.utt_id,
+                            start_sample=rec.job.start_sample,
+                            end_sample=rec.job.end_sample,
+                            reason="all_branches_failed",
+                        )
+                    )
+                    self._finish_overlap_pending()
+                    continue
+                res: AsrResult = outcome.result
+                raw_text = (res.text or "").strip()
+                if not raw_text:
+                    self.metrics.inc("asr_empty_transcripts")
+                    self.metrics.inc("utterances_discarded")
+                    self._record_dropped_discard_coverage(rec.job)
+                    events.append(
+                        UtteranceDiscardedEvent(
+                            utt_id=rec.job.utt_id,
+                            start_sample=rec.job.start_sample,
+                            end_sample=rec.job.end_sample,
+                            reason="all_branches_failed",
+                        )
+                    )
+                    self._finish_overlap_pending()
+                    continue
+                events.append(
+                    self._build_dropped_overlap_event(rec, res, raw_text)
+                )
+                self._finish_overlap_pending()
+                continue
+            if time.monotonic() >= rec.deadline:
+                outcome = self._asr_executor.wait(task, 0.0)
+                if outcome.status == "ok" and outcome.result is not None:
+                    res = outcome.result
+                    raw_text = (res.text or "").strip()
+                    if raw_text:
+                        events.append(
+                            self._build_dropped_overlap_event(
+                                rec, res, raw_text
+                            )
+                        )
+                    else:
+                        self.metrics.inc("asr_empty_transcripts")
+                        self.metrics.inc("utterances_discarded")
+                        self._record_dropped_discard_coverage(rec.job)
+                        events.append(
+                            UtteranceDiscardedEvent(
+                                utt_id=rec.job.utt_id,
+                                start_sample=rec.job.start_sample,
+                                end_sample=rec.job.end_sample,
+                                reason="overlap_join_timeout",
+                            )
+                        )
+                    self._finish_overlap_pending()
+                    continue
+                if outcome.status == "error":
+                    self.metrics.inc("asr_failures")
+                self.metrics.inc("overlap_branch_timeouts")
+                self.metrics.inc("utterances_discarded")
+                self._record_dropped_discard_coverage(rec.job)
+                events.append(
+                    UtteranceDiscardedEvent(
+                        utt_id=rec.job.utt_id,
+                        start_sample=rec.job.start_sample,
+                        end_sample=rec.job.end_sample,
+                        reason="overlap_join_timeout",
+                    )
+                )
+                self._finish_overlap_pending()
+                continue
+            keep.append(rec)
+        if keep:
+            with self._overlap_cond:
+                self._dropped_jobs = keep + self._dropped_jobs
+        return events
 
     # ------------------------------------------------------------------
     # Housekeeping

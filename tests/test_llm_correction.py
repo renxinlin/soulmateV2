@@ -439,15 +439,16 @@ def test_configured_corrector_roundtrip_and_engine_integration(monkeypatch) -> N
         final = finals[0]
         assert final.text == expected
         assert final.segments[0].text == expected
-        assert final.trigger_dialogue is True
-        assert final.floor_reason == "wake_word"
+        assert final.segments[0].route_reason == "single_speaker"
+        assert final.revision == 1
+        assert final.route_reason == "single_speaker"
         assert len(state["requests"]) == 1
         req = state["requests"][0]
         assert req["path"] == "/v1/chat/completions"
         assert req["headers"]["authorization"] == "Bearer test-key-123"
         user = _user_json(req["payload"])
         assert user["asr_transcript"] == "小半，今天天汽怎么样"
-        assert "小伴" in user["glossary"] and "天气" in user["glossary"]
+        assert user["glossary"] == ["天气"]
         metrics = engine.metrics.snapshot()
         assert metrics["llm_correction_requests"] == 1
         assert metrics["llm_correction_changed"] == 1
@@ -458,7 +459,7 @@ def test_configured_corrector_roundtrip_and_engine_integration(monkeypatch) -> N
 # ---------------------------------------------------------------------------
 # Engine tail-module semantics
 # ---------------------------------------------------------------------------
-def test_engine_corrects_before_floor_and_passes_context_metadata() -> None:
+def test_engine_corrects_transcript_and_passes_context_metadata() -> None:
     corrector = MappingCorrector(
         {
             "小半，今天天汽怎么样": "小伴，今天天气怎么样？",
@@ -467,6 +468,7 @@ def test_engine_corrects_before_floor_and_passes_context_metadata() -> None:
     mic = np.zeros(ms(1500), dtype=np.float32)
     place_voice(mic, "alice", 200, 900)
     engine, asr, _ = make_engine(
+        config=EngineConfig(llm_glossary=("小伴", "空调")),
         diar_script=[(200, 900, 0)],
         asr_script=[("alice", 0, 1200, "小半，今天天汽怎么样")],
         enroll=[("alice", "alice")],
@@ -477,8 +479,8 @@ def test_engine_corrects_before_floor_and_passes_context_metadata() -> None:
     final = of_type(events, "turn.final")[0]
     assert final.text == "小伴，今天天气怎么样？"
     assert final.segments[0].text == "小伴，今天天气怎么样？"
-    assert final.trigger_dialogue is True
-    assert final.floor_reason == "wake_word"
+    assert final.segments[0].route_reason == "single_speaker"
+    assert final.revision == 1
     assert len(asr.calls) == 1
     assert len(corrector.calls) == 1
     raw_text, context = corrector.calls[0]
@@ -486,7 +488,7 @@ def test_engine_corrects_before_floor_and_passes_context_metadata() -> None:
     assert context.speaker_id == "alice"
     assert context.language == "zh"
     assert context.context == ()
-    assert "小伴" in context.glossary
+    assert context.glossary == ("小伴", "空调")
     metrics = engine.metrics.snapshot()
     assert metrics["llm_correction_requests"] == 1
     assert metrics["llm_correction_changed"] == 1
@@ -539,7 +541,8 @@ def test_engine_falls_back_to_raw_text_on_correction_failure_or_empty() -> None:
     final = of_type(events, "turn.final")[0]
     assert final.text == "小伴你好"
     assert final.segments[0].text == "小伴你好"
-    assert final.trigger_dialogue is True
+    assert final.route_reason == "single_speaker"
+    assert final.revision == 1
     metrics = engine.metrics.snapshot()
     assert metrics["llm_correction_requests"] == 1
     assert metrics["llm_correction_changed"] == 0
@@ -559,7 +562,7 @@ def test_engine_falls_back_to_raw_text_on_correction_failure_or_empty() -> None:
     assert metrics2["llm_correction_changed"] == 0
 
 
-def test_engine_corrects_bss_segments_with_prior_context() -> None:
+def test_engine_corrects_bss_segments_with_isolated_branch_context() -> None:
     corrector = MappingCorrector(
         {
             "小半你好": "小伴你好",
@@ -571,6 +574,7 @@ def test_engine_corrects_bss_segments_with_prior_context() -> None:
     place_voice(mic, "alice", 200, 1800)
     place_voice(mic, "bob", 300, 1700)
     engine, asr, _ = make_engine(
+        config=EngineConfig(llm_glossary=("小伴", "空调")),
         diar_script=[(200, 1800, 0), (300, 1700, 1)],
         asr_script=[
             ("alice", 0, 2000, "小半你好"),
@@ -583,26 +587,28 @@ def test_engine_corrects_bss_segments_with_prior_context() -> None:
     events = process_audio(engine, mic)
     finish(engine, events)
     final = of_type(events, "turn.final")[0]
-    revisions = of_type(events, "turn.revision")
+    assert of_type(events, "turn.revision") == []
     assert final.text == "小伴你好"
-    assert final.trigger_dialogue is True
-    assert final.floor_reason == "wake_word"
-    assert len(revisions) == 1
-    rev = revisions[0]
-    assert rev.text == "小伴你好 我也在呢"
-    assert [(s.speaker_id, s.text) for s in rev.segments] == [
-        ("unknown_bss_1", "小伴你好"),
-        ("unknown_bss_2", "我也在呢"),
+    assert final.source == "mixed"
+    assert final.route_reason == "overlap_residual_bss"
+    assert final.revision == 1
+    assert [(s.speaker_id, s.text, s.source) for s in final.segments] == [
+        ("unknown_bss_1", "小伴你好", "bss"),
+        ("unknown_bss_2", "我也在呢", "bss"),
     ]
-    assert len(asr.calls) == 3
-    assert len(corrector.calls) == 3
+    assert len(asr.calls) == 2
+    assert len(corrector.calls) == 2
+    assert [c[1].speaker_id for c in corrector.calls] == [
+        "unknown_bss_1",
+        "unknown_bss_2",
+    ]
     for _, ctx in corrector.calls:
         assert ctx.language == "zh"
         assert ctx.context == ()
-        assert "小伴" in ctx.glossary
+        assert ctx.glossary == ("小伴", "空调")
     metrics = engine.metrics.snapshot()
-    assert metrics["llm_correction_requests"] == 3
-    assert metrics["llm_correction_changed"] == 3
+    assert metrics["llm_correction_requests"] == 2
+    assert metrics["llm_correction_changed"] == 2
     assert metrics["llm_correction_errors"] == 0
 
 

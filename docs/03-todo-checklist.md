@@ -34,8 +34,8 @@
 
 - [x] M3-1 `VoiceprintRegistry`：enroll、identify、JSON 持久化 0600、删除（M10 扩展为同一说话人多模板）
 - [x] M3-2 `TrackManager`：槽位→Track、embedding 累积、身份迟滞
-- [x] M3-3 `FloorManager`：唤醒词、语气词、连续对话、换人
-- [x] M3-4 `ResultArbiter`：canonical 存储、BSS 修订、去重
+- [x] M3-3 ~~`FloorManager`~~：唤醒词、语气词、连续对话、换人（**已于 M12 按 `docs/15` 删除**）
+- [x] M3-4 ~~`ResultArbiter`~~：canonical 存储、BSS 修订、去重（**已于 M12 按 `docs/15` 删除**）
 - [x] M3-5 `Metrics`：线程安全计数与 RTF
 - [x] M3-6 核心单元测试
 
@@ -57,8 +57,8 @@
 
 ## M6 Demo、Benchmark 与交付
 
-- [x] M6-1 `scripts/simulate_demo.py`，生成 `artifacts/demo_events.jsonl`（8 场景 / 23 事件）
-- [x] M6-2 `scripts/benchmark_stream.py`，生成 `artifacts/benchmark.json`（main RTF ≤ 0.0165）
+- [x] M6-1 `scripts/simulate_demo.py`，生成 `artifacts/demo_events.jsonl`（M12 迁移后 8 场景 / 21 事件）
+- [x] M6-2 `scripts/benchmark_stream.py`，生成 `artifacts/benchmark.json`（M12 迁移后 max_main_rtf_mean=0.0139）
 - [x] M6-3 真实模型集成与部署说明 `docs/06-model-integration-and-deployment.md`
 - [x] M6-4 验证报告 `docs/04-verification-report.md`（含需求追踪矩阵）
 - [x] M6-5 过程留档 `docs/05-process-log.md`
@@ -79,7 +79,7 @@
 ## M8 端到端场景延时验证（2026-12-24，CPU 真实权重）
 
 - [x] M8-1 新增 `scripts/e2e_latency_report.py`：6 个说话场景子进程隔离 + 离线 env + 20 ms chunk，输出延时/路由/文本/计算负载/峰值 RSS
-- [x] M8-2 端到端实测 6/6 场景通过：单人短句、同人两轮、已注册目标重叠 TSE、未知重叠 RAW_DEGRADED + 异步 BSS、TTS 回声近端打断、静音短噪声（`artifacts/e2e_latency_report.json`）
+- [x] M8-2 端到端实测 6/6 场景通过：单人短句、同人两轮、已注册目标重叠 TSE、未知重叠 RAW_DEGRADED + 异步 BSS、TTS 回声近端打断、静音短噪声（历史 2026-12-24 结果；M12 已按新流程迁移并重跑，见 M12 与 `docs/08`）
 - [x] M8-3 记录各场景端到端延时：端点音频延迟 1078–1485 ms；热单说话人预计端到端 1555 ms；TSE 热 7101 ms；BSS 修订总延时 49.1 s；打断 500 ms
 - [x] M8-4 修复 D-08（`FsmnVadBackend` 显式 `dynamic_silence=False`），端点音频延迟约 2.59 s → 1385 ms；补测试断言
 - [x] M8-5 报告留档 `docs/08-e2e-latency-and-scenarios.md`；同步 `README`、`docs/03`～`07`
@@ -89,11 +89,11 @@
 ## M9 LLM 转写纠错尾模块（2026-12-26，mock 契约验证）
 
 - [x] M9-1 新增 `src/rvi/backends/llm_corrector.py`：OpenAI 兼容 `/chat/completions` 客户端、配置工厂、错误处理、Markdown 围栏/空/超长响应校验；仅依赖标准库，不加载本地 LLM 权重
-- [x] M9-2 引擎在 ASR 后、Floor 前执行纠错；主路 `turn.final` 与 BSS `turn.revision` 均使用纠错文本；失败/空/超长回退原文并计数
+- [x] M9-2 引擎在 ASR 后执行纠错；主路/分支 segment `turn.final`（M12 后无 revision）均使用纠错文本；失败/空/超长回退原文并计数
 - [x] M9-3 `EngineConfig` 新增 `llm_*` 配置与 fail-fast 校验（URL/模型/超时/温度/token/上下文/词表/prompt）；`build_local_engine` 启用时自动装配 corrector
 - [x] M9-4 新增 prompt 库 `src/rvi/prompts/`：`general_zh`（默认）、`conservative_zh`、`context_zh`、`general_en`；用户消息 JSON 封装与防 prompt 注入声明
 - [x] M9-5 新增指标 `llm_correction_requests/changed/errors/seconds` 与 `CorrectionContext`、`TranscriptCorrector` Protocol
-- [x] M9-6 新增 `tests/test_llm_correction.py`（27 用例）：prompt、配置、HTTP 客户端、loopback HTTP 集成、Floor 联动、recent context、BSS、失败回退
+- [x] M9-6 新增 `tests/test_llm_correction.py`（原 27 用例，M12 迁移后覆盖 prompt、配置、HTTP 客户端、loopback HTTP 集成、segments 文本、recent context、BSS 分支、失败回退）
 - [x] M9-7 新增 `scripts/verify_llm_correction.py` 与产物 `artifacts/llm_correction_verification.json`：**4/4 项通过**（loopback mock 契约验证）
 - [x] M9-8 `scripts/run_microphone.py` 支持 `--llm-*` / `RVI_LLM_*` 配置并自动启用；API Key 仅从环境变量读取，日志不打印 key
 - [x] M9-9 文档留档 `docs/09-llm-transcript-correction.md`，同步 `README`、`docs/03`、`docs/04`、`docs/05`、`docs/06`
@@ -121,10 +121,22 @@
 - [x] M11-4 测试与验证：新增 fake `AutoModel` 断言与配置默认断言；全量 `pytest` **138 passed, 4 skipped**（142 收集项）；真实本地 VAD/ASR CPU smoke 默认 0 行 `rtf_avg`、开启后打印
 - [x] M11-5 文档同步 `README`、`docs/01`、`docs/04`、`docs/05`、`docs/06`
 
+## M12 综合重构：无 Arbiter/Floor，TSE→残差 BSS，可选 TTS/AEC（2026-12-29，`docs/15`）
+
+- [x] M12-1 删除 `src/rvi/core/arbiter.py`、`floor.py` 及导出/构造参数/配置字段/事件字段（`trigger_dialogue`/`floor_reason`/`turn.revision`）；`TurnFinalEvent.revision` 固定为 1
+- [x] M12-2 新增 `src/rvi/core/overlap.py`（`SpeakerRef`/`ActiveSpeakerSet`/`ResidualBuilder`）与 `executors.py`（`call_with_timeout`/`AsrExecutor`/`SeparationScheduler`）；`metrics.py` 新增 TSE/残差/BSS/ASR/收敛/覆盖指标并删除旧 revision/deferred 指标
+- [x] M12-3 `engine.py` 实现固定流程：声纹确认已知说话人 → 逐个 TSE → 去除有效 TSE 构建残差 → 仅残差 BSS → 所有有效 TSE/BSS 分别 ASR → 无有效分离候选才 RAW 兜底；BSS 归属/去重/已知泄漏/回填；残差空跳过 BSS；`all_branches_failed`/`overlap_join_timeout` 丢弃；晚到计 `late_branch_results_dropped`
+- [x] M12-4 新增可选包 `src/rvi/tts/`：`types.py`、`config.py`、`audio.py`、`reference.py`、`aec_bridge.py`、`session.py`、`melotts_backend.py`；核心/config/local_runtime 不导入 TTS/MeloTTS；`TtsHandle.cancel()` 幂等修复
+- [x] M12-5 测试迁移与新增：`tests/test_overlap_pipeline_contract.py`、`tests/test_tts_package.py`（49 用例）覆盖导入隔离、残差、超时/取消、BSS 能力边界、TTS 会话/参考/AEC 桥；迁移 `test_engine_integration.py`/`test_llm_correction.py`/`test_config_and_audio.py`/`test_core_components.py`/`conftest.py`
+- [x] M12-6 脚本迁移/重跑：`simulate_demo.py`（8 场景/21 事件通过）、`verify_llm_correction.py`（4/4）、`verify_multi_voiceprint.py`（5/5）、`benchmark_stream.py`（5 case 通过，`bss_nonblocking=True`，`max_main_rtf_mean=0.0139`）、`verify_local_models.py`（8/8 通过，2026-12-29 重跑，含 `revision==1` 断言）；`run_microphone.py` 帮助更新
+- [x] M12-7 端到端脚本使用 CPU 真实模型验证收敛超时覆盖（`overlap_join_timeout_ms=180000`/`tse_target_timeout_ms=120000`/`asr_task_timeout_ms=60000`，在报告 `engine_config` 如实记录）；重跑 6 场景
+- [x] M12-8 文档同步 `README`、`docs/01`～`docs/10`、`docs/11`～`docs/14` 取代声明、`docs/15` 状态；真实 GPU/真机/真实 LLM/真实模型门禁保持 pending
+- [x] M12-9 全量 `compileall` 与 `pytest` 重跑：`compileall` 通过、`pytest` 204 passed/4 skipped（覆盖率 76%，见 `artifacts/coverage.txt`、`docs/04` 与 `docs/15`）
+- [!] M12-10 真实 TSE 残差消除标定、5 源真实 BSS、真实 MeloTTS/设备 AEC 回环、GPU/真机/LLM 门禁——**待目标硬件/服务，未完成**
+
 ## 当前结论
 
-- 仿真/合约、本地真实权重 CPU smoke（8/8）、端到端场景验证（6/6）、多声纹/TSE 多参考验证（5/5）与 rtf_avg 日志开关验证：M0～M11 已完成；全量 `pytest` **138 passed, 4 skipped**（142 收集项；新增 M9 LLM 尾模块 27 用例、M10 多声纹/存储/引擎用例 12 个、M11 rtf_avg 日志开关用例 1 个）；demo/benchmark 通过。
 - 多声纹能力：注册库支持同一说话人多条模板（JSON v2，兼容 v1），TSE 支持多参考匹配与最佳模板 cue；本地真实 CPU smoke 验证跨音频同人 cosine=0.667、异人 0.067、多参考 TSE SI-SDR +15.61 dB。**真实多说话人麦克风/GPU 场景的阈值校准仍为 pending**，不得以样本 CPU smoke 替代真机门禁。
 - LLM 转写纠错尾模块（M9）已完成代码、prompt、配置接入、自动化测试与 loopback mock 契约验证（4/4）；**真实 LLM 服务端效果/时延/可用性仍为 pending**，不得以 mock 结果宣称真实纠错精度。
-- CPU 端到端参考数据：端点音频延迟 1078–1485 ms、热单说话人 1555 ms、TSE 热 7101 ms、BSS 异步 49.1 s、打断 500 ms，均不构成 GPU/真机门禁通过。
+- CPU 端到端参考数据（M12 重跑，真实权重 CPU 收敛超时覆盖，详见 `docs/08` 与 `docs/15`）：均不构成 GPU/真机门禁通过；真实残差消除质量、5 源 BSS 覆盖与 TTS 真机回环仍 pending。
 - 真实模型部署：**未通过 GPU/真机发布门禁**，按 `docs/06` 第 11 节清单在 GPU/真机环境逐项验收后方可发布；CPU smoke/实测、LLM mock 验证与多声纹 CPU smoke 均不能替代。

@@ -73,7 +73,6 @@ def make_engine(
     voiceprint: bool = True,
     asr=None,
     diarization=None,
-    floor=None,
     corrector=None,
 ) -> Tuple[VoiceInputEngine, ScriptedAsrBackend, ScriptedDiarizationBackend]:
     cfg = config or EngineConfig()
@@ -109,7 +108,6 @@ def make_engine(
         tse=tse,
         bss=bss,
         registry=registry,
-        floor=floor,
         corrector=corrector,
     )
     return engine, asr_backend, diar_backend

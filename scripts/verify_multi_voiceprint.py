@@ -395,6 +395,17 @@ def check_engine_contract() -> Tuple[Dict[str, Any], str]:
         "overlap_route_reason": final.route_reason,
         "source": final.source,
         "final_speaker_id": final.speaker_id,
+        "revision": final.revision,
+        "degraded": bool(final.degraded),
+        "uncovered_speakers": list(final.uncovered_speakers),
+        "segments": [
+            {
+                "speaker_id": seg.speaker_id,
+                "source": seg.source,
+                "route_reason": seg.route_reason,
+            }
+            for seg in final.segments
+        ],
         "tse_calls": recording.calls,
         "cue_vs_selected_template_cosine": round(bob_sim, 4),
         "cue_vs_other_template_cosine": round(alice_sim, 4),

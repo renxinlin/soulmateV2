@@ -2,16 +2,16 @@
 
 陪伴型机器人单麦克风实时多说话人语音输入模块（MVP，v0.1.0）。
 
-核心目标：在单麦 16 kHz 输入下，把 **AEC → VAD/端点 → 流式 Diarization/声纹 Track → 重叠路由（RAW / TSE / RAW_DEGRADED）→ ASR → 可选 LLM 转写纠错 → Floor/仲裁** 组织成 20 ms 处理节拍的事件驱动引擎；未知重叠时由**异步 BSS**补做分离与转写，通过 `turn.revision` 修订 canonical 结果且不重复触发对话。
+核心目标：在单麦 16 kHz 输入下，把 **AEC → VAD/端点 → 流式 Diarization/声纹 Track → 声纹确认已知说话人 → 已知且有效 cue 逐个 TSE → 去除有效 TSE 构建残差 → 仅残差 BSS → 所有有效 TSE/BSS 分别 ASR → 可选 LLM 转写纠错 → 不可变 `turn.final`** 组织成 20 ms 处理节拍的事件驱动引擎。已按 `docs/15` 综合设计删除 Arbiter/Floor/`turn.revision`：每个 utterance 只输出一次权威不可变 `turn.final`（`revision=1`，`segments` 为权威分段），仅当没有任何有效 TSE/BSS 分离候选时才用 RAW 兜底。MeloTTS 与语音输入核心完全解耦：可选 OO 集成包在 `src/rvi/tts/`，业务侧通过 `ref/tts_active` 接入 AEC。
 
-> 重要声明：当前仓库在无 GPU 的 4 核 CPU 环境开发。全部模型权重已下载到项目 `models/`（2.15 GB，本地 `.gitignore`；同时提供 GitHub Release `models-v1` 离线资产包，约 1.7 GB，可用 `python3 scripts/download_models.py --release` 拉取），所有模型后端默认离线加载项目本地权重，并已完成 **CPU 本地真实权重 smoke 验证**（8/8 通过，见 `docs/07` 与 `artifacts/local_models_verification.json`）及 **端到端说话场景延时验证**（6/6 场景通过，见 `docs/08` 与 `artifacts/e2e_latency_report.json`）。上述验证只证明本地模型可加载、可推理、场景链路与路由可用；**GPU/真机精度、P50/P95 时延、显存、真机 AEC 与 8 小时稳定性仍按 `docs/06` 第 8 节保持 pending**，不能用 CPU 实测、smoke 或仿真结果替代。新增的 LLM 转写纠错尾模块通过配置调用服务端 OpenAI 兼容接口（不加载本地 LLM 权重），已完成配置/HTTP/引擎接入契约的 loopback mock 验证（`docs/09`、`artifacts/llm_correction_verification.json`）；**真实 LLM 效果、真实服务端时延与可用性仍为 pending**。多声纹注册（同一说话人多模板 + TSE 多参考匹配、注册库 v2 兼容 v1）已完成确定性契约与本地真实 CAM++/WeSep ONNX CPU 样本 smoke（`docs/10`、`artifacts/multi_voiceprint_verification.json`）；**真实多说话人麦克风/GPU 阈值校准与发布门禁仍为 pending**。
+> 重要声明：当前仓库在无 GPU 的 4 核 CPU 环境开发。全部模型权重已下载到项目 `models/`（2.15 GB，本地 `.gitignore`；同时提供 GitHub Release `models-v1` 离线资产包，约 1.7 GB，可用 `python3 scripts/download_models.py --release` 拉取），所有模型后端默认离线加载项目本地权重，并已完成 **CPU 本地真实权重 smoke 验证**（`docs/07` 与 `artifacts/local_models_verification.json`）、**端到端说话场景延时验证**（6/6 场景通过，`docs/08` 与 `artifacts/e2e_latency_report.json`）及 **无 Arbiter/残差 BSS/逐分支 ASR 综合重构验证**（`docs/15`）。上述验证只证明本地模型可加载、可推理、场景链路与路由可用；**GPU/真机精度、P50/P95 时延、显存、真机 AEC、真实 TSE 残差消除标定、5 源真实 BSS、真实 MeloTTS 设备回环与 8 小时稳定性仍按 `docs/06` 第 8 节保持 pending**，不能用 CPU 实测、smoke 或仿真结果替代。LLM 转写纠错尾模块通过配置调用服务端 OpenAI 兼容接口（不加载本地 LLM 权重），已完成契约与 loopback mock 验证（`docs/09`、`artifacts/llm_correction_verification.json`）；**真实 LLM 效果、真实服务端时延与可用性仍为 pending**。多声纹注册（同一说话人多模板 + TSE 多参考匹配、注册库 v2 兼容 v1）已完成确定性契约与本地真实 CAM++/WeSep ONNX CPU 样本 smoke（`docs/10`、`artifacts/multi_voiceprint_verification.json`）；**真实多说话人麦克风/GPU 阈值校准与发布门禁仍为 pending**。
 
 ## 快速开始
 
 ```bash
 cd /data/robot_voice_input
 
-# 全量自动化测试（138 passed + 4 skipped，共 142 收集项）
+# 全量自动化测试（204 passed + 4 skipped，共 208 收集项）
 python3 -m pytest
 
 # 模型权重校验（离线，不下载）
@@ -61,38 +61,43 @@ python3 scripts/simulate_demo.py
 python3 scripts/benchmark_stream.py
 ```
 
-当前环境实测结果（详见 `docs/04-verification-report.md`、`docs/07-local-models-and-verification.md`、`docs/08-e2e-latency-and-scenarios.md`）：
+当前环境实测结果（详见 `docs/04-verification-report.md`、`docs/07-local-models-and-verification.md`、`docs/08-e2e-latency-and-scenarios.md`、`docs/15-consolidated-voice-input-overlap-tts-aec-design.md`）：
 
-- `pytest`：**138 passed, 4 skipped**（共 142 收集项；新增 LLM 纠错 27 用例、多声纹/参考存储/runner/引擎相关用例与 FunASR `rtf_avg` 日志开关用例）。
+- `pytest`：**204 passed, 4 skipped**（共 208 收集项；新增 `tests/test_overlap_pipeline_contract.py` 24 用例与 `tests/test_tts_package.py` 25 用例，覆盖导入隔离、残差构建、超时/取消、BSS 归属去重与能力边界、TSE→残差 BSS→逐分支 ASR、TTS 会话/参考缓冲/AEC 桥）。
 - 本地模型真实权重 CPU smoke：**8/8 通过**（`artifacts/local_models_verification.json`）；模型文件 31 个、2.15 GB，`models/MANIFEST.json` 记录 SHA-256；FSMN-VAD/ASR/声纹/TSE/BSS/Diar 全部从项目 `models/` 离线加载。
-- 端到端说话场景延时（CPU 真实权重，6 场景）：**6/6 场景通过断言**（`artifacts/e2e_latency_report.json`）；端点音频延迟 1078–1485 ms，预热后单说话人预计端到端 **1555 ms**（音频 1078 + ASR 477），冷启动首轮 4.87–5.09 s；已注册重叠 TSE 热 7101 ms；未知重叠异步 BSS 修订 49.1 s（主链路不阻塞）；TTS 近端打断 500 ms；静音+短促语音 0 误触发。修复缺陷 D-08（FunASR 动态静音默认值导致端点延迟叠加约 1.2 s）。以上均为 CPU 参考数据，不改变 GPU/真机门禁 pending。
-- LLM 转写纠错尾模块（loopback mock 契约验证）：**4/4 项通过**（`artifacts/llm_correction_verification.json`）；验证 prompt 加载/防注入、配置校验、OpenAI 兼容 HTTP 契约、`build_local_engine` 自动装配、Floor 联动与 HTTP 503 失败回退。**未调用真实 LLM，不代表真实纠错准确率/时延，真实服务端验收 pending**（`docs/09`）。
+- 端到端说话场景延时（CPU 真实权重，6 场景，新流程）：**6/6 场景通过断言**（`artifacts/e2e_latency_report.json`，`generated_at=2026-12-29T09:43:58Z`）。单说话人热轮 1078+457=1535 ms；已注册目标重叠走 `overlap_tse_residual_bss`（TSE `spk1` + 残差 BSS `unknown_bss_2`，2 段，`bss_known_leakage=2`、`coverage_ratio=1.0`）；未知重叠走 `overlap_residual_bss`（2 个 BSS 段，最终单事件输出）；TTS 近端打断 500 ms；静音+短促语音 0 误触发。CPU 上真实 MossFormer2 BSS 对 6 s 音频约需 50 s，脚本显式使用 CPU 收敛超时覆盖（`overlap_join_timeout_ms=180000`/`tse_target_timeout_ms=120000`/`asr_task_timeout_ms=60000`，在 `engine_config` 如实记录），不是真机默认也不构成 GPU/真机门禁通过。
+- LLM 转写纠错尾模块（loopback mock 契约验证）：**4/4 项通过**（`artifacts/llm_correction_verification.json`）；验证 prompt 加载/防注入、配置校验、OpenAI 兼容 HTTP 契约、`build_local_engine` 自动装配、引擎尾部接入与 HTTP 503 失败回退。**未调用真实 LLM，不代表真实纠错准确率/时延，真实服务端验收 pending**（`docs/09`）。
 - 多声纹注册与 TSE 多参考匹配（契约 + 本地真实 CPU smoke）：**5/5 项通过**（`artifacts/multi_voiceprint_verification.json`）；注册库支持同一说话人多模板（JSON v2 兼容 v1），TSE 参考库支持多参考按 cue 最佳匹配（`tse_min_cue_similarity=0.50` 可配置），`cue_for` 为当前 track 选最佳模板；真实 CPU 样本 smoke：同人跨音频 cosine=0.667/异人 0.067，跨音频 match 0.667，3 条参考多参考 TSE SI-SDR +15.61 dB。**不代表真实多说话人麦克风/GPU 门禁，阈值仍需真机校准。**
 - 声纹注意：示例音频同人 cosine=0.667，低于引擎默认 `identity_min_score=0.70`，上线前需真机校准阈值；TSE `tse_min_cue_similarity=0.50` 亦需按真机数据校准。
-- demo：8 场景全部通过内置断言，输出 23 条事件。
-- benchmark（仅仿真，无 GPU）：`max_main_rtf_mean = 0.0165 < 0.5`；BSS 人为延迟 0.2 s 时主链路 `main_rtf = 0.0115`，验证非阻塞。
+- demo：8 场景全部通过内置断言，输出 21 条事件（无 `turn.revision`，每 utterance 单个不可变 `turn.final`）。
+- benchmark（仅仿真，无 GPU）：`max_main_rtf_mean = 0.0139 < 0.5`；BSS 人为延迟 0.2 s 时主链路非阻塞验证通过（`bss_nonblocking_verified=true`）。
 
 ## 目录结构
 
 ```text
 robot_voice_input/
 ├── docs/
-│   ├── 01-requirements-and-design.md      # 需求与架构设计（FR-01~16 / NFR-01~07）
+│   ├── 01-requirements-and-design.md      # 需求与架构设计 v2.0（无 Arbiter/Floor，TSE→残差 BSS，FR-01~17）
 │   ├── 02-feasibility-validation.md       # 可行性验证（Conditional GO）
-│   ├── 03-todo-checklist.md               # TODO 与完成状态
+│   ├── 03-todo-checklist.md               # TODO 与完成状态（含 M12）
 │   ├── 04-verification-report.md          # 验证报告与需求追踪矩阵
 │   ├── 05-process-log.md                  # 过程留档（缺陷、命令、修复）
 │   ├── 06-model-integration-and-deployment.md  # 真实模型接入、线程安全、GPU 发布门禁
 │   ├── 07-local-models-and-verification.md # 本地模型下载、离线加载与 CPU 真实推理验证
 │   ├── 08-e2e-latency-and-scenarios.md     # CPU 真实权重端到端场景延时与效果报告
 │   ├── 09-llm-transcript-correction.md     # LLM 转写纠错尾模块、prompt、配置与 mock 契约验证
-│   └── 10-multi-voiceprint-enrollment-and-tse.md # 多声纹注册、TSE 多参考匹配与 CPU smoke 验证
+│   ├── 10-multi-voiceprint-enrollment-and-tse.md # 多声纹注册、TSE 多参考匹配与 CPU smoke 验证
+│   ├── 11-overlap-pipeline-without-arbiter.md         # 历史设计稿（已被 docs/15 整合取代）
+│   ├── 12-melotts-tts-interfaces-and-aec-integration-design.md # 历史设计稿（已被 docs/15 整合取代）
+│   ├── 13-multispeaker-overlap-tse-bss-per-speaker-asr-design.md # 历史设计稿（已被 docs/15 整合取代）
+│   ├── 14-remove-floor-and-business-triggered-tts-aec-design.md  # 历史设计稿（已被 docs/15 整合取代）
+│   └── 15-consolidated-voice-input-overlap-tts-aec-design.md     # 综合设计（已落地实现；冲突以本文为准）
 ├── src/rvi/
-│   ├── config.py                          # EngineConfig 与跨字段校验（含 llm_* 配置）
-│   ├── types.py                           # 后端 I/O、CorrectionContext、事件数据类与 JSON 序列化
+│   ├── config.py                          # EngineConfig 与跨字段校验（无 Floor/TTS 字段）
+│   ├── types.py                           # 后端 I/O、CorrectionContext、不可变事件与 JSON 序列化
 │   ├── audio.py                           # 有界 AudioRingBuffer 等
 │   ├── models.py                          # 项目本地 models/ 路径解析与完整性检查
-│   ├── local_runtime.py                   # 全本地后端/引擎装配工厂（按配置自动注入 LLM corrector、传递 TSE 阈值）
+│   ├── local_runtime.py                   # 全本地后端/引擎装配工厂（不导入 TTS/MeloTTS）
 │   ├── voiceprint_store.py                # 参考 WAV 编号存储/legacy 回退/0600 原子写与 16k 读取
 │   ├── prompts/
 │   │   ├── __init__.py                    # prompt 加载与 JSON 用户消息构造
@@ -110,19 +115,27 @@ robot_voice_input/
 │   │   ├── sensevoice.py                  # SenseVoiceSmall 分段 ASR 适配器（默认本地模型）
 │   │   ├── nemotron_diarization.py        # Nemotron-3-Diarization 流式适配器（默认本地模型）
 │   │   ├── wesep_tse.py                   # WeSep Online BSRNN 适配器（本地 ONNX runner + 参考库）
-│   │   ├── mossformer2_bss.py             # MossFormer2 BSS 适配器（本地 runner）
+│   │   ├── mossformer2_bss.py             # MossFormer2 BSS 适配器（本地 runner，默认 2 源）
 │   │   ├── mossformer2_runner.py          # MossFormer2 本地 checkpoint 推理 runner
 │   │   ├── _mossformer2/                  # vendored ClearerVoice-Studio 网络代码（Apache-2.0）
 │   │   ├── voiceprint_onnx.py             # ONNX 声纹适配器（默认本地 CAM++）
 │   │   ├── voiceprint_features.py         # CAM++ kaldi fbank 特征
 │   │   └── sim.py                         # 合成音色/谱声纹/仿真 TSE/BSS/Diar/ASR
-│   └── core/
-│       ├── engine.py                      # VoiceInputEngine 主链路 + 异步 BSS
-│       ├── registry.py                    # 声纹注册库（双阈值、0600 原子持久化）
-│       ├── tracks.py                      # SpeakerTrack / TrackManager
-│       ├── floor.py                       # FloorManager 唤醒词/语气词/连续对话
-│       ├── arbiter.py                     # ResultArbiter canonical 与修订
-│       └── metrics.py                     # 线程安全运行指标
+│   ├── core/
+│   │   ├── engine.py                      # VoiceInputEngine：分阶段 TSE→残差→BSS→逐分支 ASR→不可变 turn.final
+│   │   ├── overlap.py                     # SpeakerRef/ActiveSpeakerSet/ResidualBuilder
+│   │   ├── executors.py                   # call_with_timeout/AsrExecutor/SeparationScheduler
+│   │   ├── registry.py                    # 声纹注册库（双阈值、0600 原子持久化）
+│   │   ├── tracks.py                      # SpeakerTrack / TrackManager
+│   │   └── metrics.py                     # 线程安全运行指标（TSE/残差/BSS/ASR/覆盖/LLM 等）
+│   └── tts/                               # 可选 TTS 集成包（业务侧；不依赖 VoiceInputEngine）
+│       ├── types.py                       # 值对象/取消/句柄/异常/PlaybackAecSnapshot 等
+│       ├── config.py                      # TtsConfig（独立于 EngineConfig）
+│       ├── audio.py                       # 重采样/切片
+│       ├── reference.py                   # EchoReferenceBuffer
+│       ├── session.py                     # TtsSession 状态机/取消/打断/epoch
+│       ├── aec_bridge.py                  # TtsAecBridge → ref/tts_active
+│       └── melotts_backend.py             # MeloTtsBackend 适配器（懒加载）
 ├── scripts/
 │   ├── probe_env.py
 │   ├── simulate_demo.py
@@ -135,7 +148,7 @@ robot_voice_input/
 │   ├── run_microphone.py                  # 实时麦克风宿主入口（sounddevice，20 ms chunk，支持 LLM 配置）
 │   └── enroll_speaker.py                  # 从 WAV（可重复 --wav 多模板）注册声纹并保存 TSE 参考
 ├── models/                                # 本地模型权重（2.15 GB，gitignore；MANIFEST.json）
-├── tests/                                 # pytest：单元、合约、集成、本地模型路径/离线加载、LLM 纠错
+├── tests/                                 # pytest：单元、合约、集成、重叠/残差/TTS、本地模型路径/离线加载、LLM 纠错
 ├── artifacts/                             # 验证产物（env/coverage/demo/benchmark/local_models_verification/e2e_latency_report/llm_correction_verification/multi_voiceprint_verification）
 ├── pyproject.toml
 └── README.md
@@ -165,12 +178,12 @@ engine = VoiceInputEngine(
     bss=None,                                      # 真实：MossFormer2BssBackend()（本地 MossFormer2）
 )
 
-# 每个 20 ms 输入 320 采样 float32 单声道；ref_chunk 为与 mic 对齐的 TTS 回放参考
+# 每个 20 ms 输入 320 采样 float32 单声道；ref_chunk 为与 mic 对齐的实际 TTS 回放参考
 chunk = np.zeros(320, dtype=np.float32)
 events = engine.process_chunk(chunk, ref=None, tts_active=False)
 events += engine.wait_async(timeout=5.0)
 events += engine.close()
-# 事件：speech.started / barge_in.candidate / utterance.discarded / turn.final / turn.revision
+# 事件：speech.started / barge_in.candidate / utterance.discarded / turn.final（revision=1，segments 权威）
 ```
 
 全本地模型一键装配（详见 `rvi.local_runtime`）：
@@ -194,22 +207,42 @@ cfg = EngineConfig(
 engine = build_local_engine(cfg, backends=backends)  # 自动构建并注入 OpenAICompatibleCorrector
 ```
 
-LLM 尾模块位于 ASR 之后、Floor/仲裁之前；失败/超时/空输出自动回退原始 ASR 文本并计数。详见 `docs/09-llm-transcript-correction.md` 与 `src/rvi/prompts/README.md`。
+LLM 尾模块位于每个有效 ASR 分支之后、`turn.final` 输出之前；失败/超时/空输出自动回退原始 ASR 文本并计数。详见 `docs/09-llm-transcript-correction.md` 与 `src/rvi/prompts/README.md`。
+
+业务侧 MeloTTS + AEC 参考桥（可选包 `rvi.tts`，核心不导入）：
+
+```python
+from rvi.tts import TtsConfig, TtsRequest, TtsSession, TtsAecBridge, create_tts_backend
+
+backend = create_tts_backend(TtsConfig(enabled=True, backend="melotts"))
+session = TtsSession(backend, sink=playback_sink)   # 业务实现 PlaybackSink（真实设备实际消费回调）
+bridge = TtsAecBridge(session)
+
+# 业务消费 turn.final 后自行决定是否 speak；引擎不自动触发 TTS
+handle = session.speak(TtsRequest(text="我在呢", language="ZH"))
+# 主循环每个 chunk：
+snap = bridge.snapshot_for_chunk(engine.next_sample, chunk.size)
+events = engine.process_chunk(chunk, ref=snap.ref, tts_active=snap.tts_active)
+# 收到 barge_in.candidate 后由业务决定 session.interrupt("barge_in")
+```
 
 ## 事件契约
 
 - `speech.started {utt_id, start_sample, tts_active}`
-- `barge_in.candidate {utt_id, at_sample, tts_active}`
-- `utterance.discarded {utt_id, start_sample, end_sample, reason}`（`too_short` / `missing_audio` / `empty_transcript` / `asr_error`）
-- `turn.final {utt_id, start_sample, end_sample, speech_start_sample, speech_end_sample, speaker_id, identity_confidence, speaker_slot, track_id, overlap, overlap_ratio, source, text, language, emotion, events, revision, degraded, trigger_dialogue, floor_reason, route_reason, segments}`
-- `turn.revision {utt_id, revision, revision_of, start_sample, end_sample, source="bss", text, segments, overlap=True, trigger_dialogue=False, floor_reason="revision_only"}`
+- `barge_in.candidate {utt_id, at_sample, tts_active}`（advisory 声学观测，不主动打断 TTS）
+- `utterance.discarded {utt_id, start_sample, end_sample, reason}`（`too_short` / `missing_audio` / `empty_transcript` / `asr_error` / `all_branches_failed` / `overlap_join_timeout`）
+- `turn.final {utt_id, start_sample, end_sample, speech_start_sample, speech_end_sample, speaker_id, identity_confidence, speaker_slot, track_id, overlap, overlap_ratio, source, text, language, emotion, events, revision=1, degraded, route_reason, segments, uncovered_speakers, missing_branches}`
 
 关键语义：
 
-- 非重叠 → RAW；重叠且 TSE 可用且有 cue（已注册说话人多模板中按当前 track 选最佳模板优先，否则 track embedding）→ TSE；否则 RAW_DEGRADED + 异步 BSS。
-- BSS 永不阻塞主链路；修订更新 canonical（`revision=canonical+1`）且**不触发二次对话**。
-- 回声：有参考时采信 AEC 的 `echo_active`；无参考且 TTS 播放时半双工全帧门控；TTS 停止后保留 `echo_tail_ms`（默认 200 ms）；引擎统一屏蔽并累计 `echo_suppressed_frames`。
-- 对话触发只看 `turn.final.trigger_dialogue`（唤醒词 > 语气词 > 连续对话窗口 > 换人/无唤醒词）。
+- 固定分离顺序：声纹确认已知说话人 → 已知且有效 cue 逐个 TSE → 去除有效 TSE 构建残差 → 仅残差 BSS → 所有有效 TSE/BSS 分别 ASR → 仅无任何有效分离候选时 RAW 兜底（`raw_fallback/degraded=True`）。
+- 只有声纹确认的已知说话人进入 TSE；已知无有效 cue / TSE 失败 / 低质量输出不参与残差消除，保留在残差中由 BSS 兜底；残差为空/有效语音不足则跳过 BSS（`bss_skipped_residual_empty`）。
+- BSS 输入固定为残差（无有效 TSE 时等价于原混合）；BSS source 做声纹归属/去重/已知回填：命中已由有效 TSE 覆盖的已知说话人计 `bss_known_leakage` 不新增 segment；TSE 失败/无 cue 的已知说话人由 BSS 回填（`source="bss", fallback=True`，计 `bss_recovered_known`）；重复命中计 `bss_duplicate_speakers`。
+- `segments` 为权威不可变分段（`SpeakerSegment`：speaker_id/text/confidence/source(raw|tse|bss)/segment_id/fallback/route_reason/language/emotion/events/start_sample/end_sample）；单段时顶层字段取该段，多段时顶层 `source="mixed"`、`route_reason` 为组合（`overlap_tse_residual_bss` / `overlap_tse` / `overlap_residual_bss` / `raw_fallback`），主分段为排序后首段（槽位升序、`unknown_bss` 后置、同人 `tse > bss > raw`）。
+- 收敛：在 `overlap_join_timeout_ms` 内收敛 TSE/残差/BSS/ASR；超时以已有结果输出并标记 `degraded=True`、`route_reason="overlap_join_timeout"`、写入 `uncovered_speakers`/`missing_branches`；超时后晚到结果直接丢弃计 `late_branch_results_dropped`，不生成 revision；无任何 segment 时丢弃并计 `all_branches_failed`/`overlap_join_timeout`。
+- 能力边界：未知重叠默认 2 源本地 BSS → 最多 2 个 BSS segment，其余进入 `uncovered_speakers`、`degraded=True`（5 源需升级模型/runner 并声明能力）；5 个已知且有 cue 时逐个 TSE 分别 ASR，残差为空则跳过 BSS。
+- 回声：有参考时采信 AEC 的 `echo_active`；无参考且 TTS 播放时半双工全帧门控；`tts_active` 下降沿只设置 `echo_tail_ms`（默认 200 ms）尾音门控（不刷新 Floor）；引擎统一屏蔽并累计 `echo_suppressed_frames`。
+- 唤醒、语气词过滤、对话上下文、TTS 合成/播放/打断等策略全部由业务消费 `turn.final`/`barge_in.candidate` 后自行实现，核心不保留 Floor/Arbiter/修订壳。
 
 ## 文档与验证索引
 
@@ -225,6 +258,7 @@ LLM 尾模块位于 ASR 之后、Floor/仲裁之前；失败/超时/空输出自
 | 端到端场景延时与效果（CPU 真实权重） | `docs/08-e2e-latency-and-scenarios.md` |
 | LLM 转写纠错尾模块与 mock 契约验证 | `docs/09-llm-transcript-correction.md` |
 | 多声纹注册与 TSE 多参考匹配 | `docs/10-multi-voiceprint-enrollment-and-tse.md` |
+| 综合设计（整合 docs/11-14，已落地） | `docs/15-consolidated-voice-input-overlap-tts-aec-design.md` |
 | 环境探测 | `artifacts/env_probe.json` |
 | 覆盖率 | `artifacts/coverage.txt` |
 | Demo 事件/汇总 | `artifacts/demo_events.jsonl`、`artifacts/demo_summary.json` |
@@ -237,10 +271,13 @@ LLM 尾模块位于 ASR 之后、Floor/仲裁之前；失败/超时/空输出自
 
 ## 已知限制
 
-- 真实模型已在 CPU 完成本地权重 smoke 验证（`docs/07`）与端到端场景延时验证（`docs/08`），但 GPU/真机精度、时延、显存与真机 AEC 仍未验证，必须按 `docs/06` 第 8 节门禁验收。
-- CPU 端到端实测暴露的延迟瓶颈（`docs/08`，均为参考数据）：端点音频延迟 1078–1485 ms，预热后单说话人预计端到端 1555 ms（超过/接近 1.5 s 门禁）；Nemotron diar 每 320 ms 块在 CPU 同步耗时 100+ ms 导致主循环抖动；TSE 热终结 5632 ms、BSS 异步完成约 41.7 s；TTS 近端打断 500 ms（超过 300 ms 门禁）。生产必须使用 GPU 并完成预热/异步化与真机复测。
-- 声纹同人 cosine=0.667 低于默认 0.70，`tse_min_cue_similarity=0.50` 仅依据样本实测（同人 0.667 / 异人 0.067），均需真机/领域音频校准；多声纹/多参考仅在 CPU 样本语料 smoke 验证，参考库规模与删除/迁移策略未压测；WeSep ONNX 为非官方转换权重，许可证需复核；MossFormer2 CPU 推理慢（2 s 音频约 15–32 s），生产需 GPU 异步运行。
+- 真实模型已在 CPU 完成本地权重 smoke 验证（`docs/07`）与端到端场景延时验证（`docs/08`），但 GPU/真机精度、时延、显存、真机 AEC 与真实 MeloTTS 设备回环仍未验证，必须按 `docs/06` 第 8 节门禁验收。
+- CPU 端到端实测暴露的延迟瓶颈（`docs/08`，均为参考数据）：端点音频延迟 1078–2410 ms；预热后单说话人预计端到端 1535 ms（接近/超过 1.5 s 门禁）；重叠 TSE→残差 BSS 因 CPU 真实 BSS 约 40–113 s 需在 `wait_async` 阶段收敛（脚本显式使用 180 s 收敛超时覆盖，不是真机默认）；TTS 近端打断 500 ms（超过 300 ms 门禁）；Nemotron diar 每 320 ms 块同步耗时使 chunk P95 约 90–143 ms。生产必须使用 GPU 并完成预热/异步化与真机复测。
+- 真实 TSE 波形残差消除（增益/泄漏/过消除）、`residual_gain_mode`/`tse_residual_min_score`/`residual_min_rms/min_ms` 与 `overlap_join_timeout_ms` 需用真实模型数据标定；当前 `residual_gain_mode="unit"` 为默认保守实现。
+- 当前本地 MossFormer2 runner 默认 `num_spks=2`，5 个未知说话人真实覆盖必须升级 ≥5 源模型/runner 并声明能力，不能靠配置假装支持；fake 5 源契约已验证（`tests/test_overlap_pipeline_contract.py`）。
+- 声纹同人 cosine=0.667 低于默认 0.70，`tse_min_cue_similarity=0.50` 仅依据样本实测（同人 0.667 / 异人 0.067），均需真机/领域音频校准；多声纹/多参考仅在 CPU 样本语料 smoke 验证，参考库规模与删除/迁移策略未压测；WeSep ONNX 为非官方转换权重，许可证需复核。
 - WeSep Online BSRNN 上游为研究预览，默认本地 ONNX runner 需要先 `register_reference()` 注册参考音频；SenseVoiceSmall 为分段最终 ASR，非原生流式。
-- 主线程与 BSS 工作线程共享 ASR 实例；真实 FunASR 模型上线前必须采用独立实例、互斥锁或独立进程方案（`docs/06` 7.1）。
-- LLM 转写纠错尾模块默认关闭；当前仅通过 loopback mock 验证配置/HTTP/引擎契约，**真实 LLM 服务端纠错准确率、真实时延/并发可用性与数据出站合规尚未验证**。纠错同步位于 ASR 与 Floor 之间，启用前必须评估服务端 P95 延迟、失败回退率与密钥管理（`docs/06` 第 8/11 节、`docs/09`）。
+- ASR 经 `AsrExecutor` 管理并发/超时/取消/异常隔离，默认 `asr_max_concurrency=1`（FunASR 非线程安全）；真实 FunASR 模型上线前必须采用独立实例池、互斥锁或独立进程方案（`docs/06` 7.1）。
+- LLM 转写纠错尾模块默认关闭；当前仅通过 loopback mock 验证配置/HTTP/引擎契约，**真实 LLM 服务端纠错准确率、真实时延/并发可用性与数据出站合规尚未验证**。纠错同步位于每个有效 ASR 分支之后、`turn.final` 之前，启用前必须评估服务端 P95 延迟、失败回退率与密钥管理（`docs/06` 第 8/11 节、`docs/09`）。
+- 可选 `src/rvi/tts/` 中 `MeloTtsBackend` 仅通过 fake factory/本地依赖注入契约验证（`supports_streaming=False`，推理串行）；**真实 MeloTTS 权重、许可证、原生流式能力、真实播放设备回调与 AEC 回环均未验证**，且当前未写入真实设备参考桥实测。
 - 声纹文件权限已强制 0600，生产加密/KMS 与合规审计待接入。

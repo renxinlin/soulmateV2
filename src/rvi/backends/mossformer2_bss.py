@@ -6,7 +6,7 @@ from typing import Any, Callable, List, Optional, Sequence
 
 import numpy as np
 
-from ..types import BssSource
+from ..types import BssCapability, BssSource
 from .base import BackendUnavailableError
 from .mossformer2_runner import MossFormer2LocalRunner
 
@@ -28,6 +28,22 @@ class MossFormer2BssBackend:
                 # Keep the backend constructible so the engine can fall back;
                 # separate() reports the detailed unavailable error.
                 self._runner = None
+
+    def capability(self) -> BssCapability:
+        runner = self._runner
+        if runner is None:
+            try:
+                runner = MossFormer2LocalRunner(model_dir=self._model_dir)
+            except BackendUnavailableError:
+                runner = None
+        num_spks = getattr(runner, "num_spks", 2)
+        try:
+            max_sources = int(num_spks)
+        except (TypeError, ValueError):
+            max_sources = 2
+        if max_sources < 1:
+            max_sources = 2
+        return BssCapability(max_sources=max_sources)
 
     def separate(
         self,
